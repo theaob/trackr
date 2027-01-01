@@ -11,6 +11,7 @@ import { useKeyboardShortcutsContext } from "@/context/KeyboardShortcutsContext"
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
 import { useRouter } from "next/navigation";
 import AppShell from "@/components/shell/AppShell";
+import { ArchivedBanner } from "@/components/projects/ProjectArchive";
 
 interface ProjectLayoutClientProps {
   projects: Project[];
@@ -70,6 +71,7 @@ export default function ProjectLayoutClient({
           onCreateIssue={openCreateIssue}
           onCreateProject={openCreateProject}
         >
+          {permissions.isArchived && <ArchivedBanner project={currentProject} canRestore={permissions.canRestore} />}
           {children}
         </AppShell>
 

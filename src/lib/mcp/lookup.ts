@@ -20,6 +20,7 @@ export interface ProjectRef {
   description: string | null;
   boardType: string;
   leadId: string | null;
+  archivedAt: Date | null;
 }
 
 export interface Person {
@@ -35,7 +36,7 @@ export interface Person {
 export async function findProject(user: SessionUser, key: string): Promise<ProjectRef> {
   const project = await prisma.project.findFirst({
     where: { key: key.trim().toUpperCase(), id: { in: await accessibleProjectIds(user.id) } },
-    select: { id: true, key: true, name: true, description: true, boardType: true, leadId: true },
+    select: { id: true, key: true, name: true, description: true, boardType: true, leadId: true, archivedAt: true },
   });
   if (!project) throw new ToolError(`No project "${key}". list_projects shows the ones you can see.`);
   return project;
@@ -61,11 +62,12 @@ export async function findIssue(user: SessionUser, key: string) {
 }
 
 /**
- * Who an issue in the project can be assigned to: its members and its lead.
+ * Who an issue in the project can be assigned to: its members and its lead,
+ * without deactivated accounts.
  * Empty unless the user is on the team, since this carries email addresses.
  */
 export async function projectPeople(projectId: string): Promise<Person[]> {
-  const members = await getProjectMembers(projectId);
+  const members = (await getProjectMembers(projectId)).filter((m) => !m.user.deactivatedAt);
   if (members.length === 0) return [];
 
   const people: Person[] = members.map((m) => ({
@@ -77,10 +79,10 @@ export async function projectPeople(projectId: string): Promise<Person[]> {
   }));
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { lead: { select: { id: true, name: true, email: true, role: true } } },
+    select: { lead: { select: { id: true, name: true, email: true, role: true, deactivatedAt: true } } },
   });
   const lead = project?.lead;
-  if (lead && !people.some((p) => p.id === lead.id)) {
+  if (lead && !lead.deactivatedAt && !people.some((p) => p.id === lead.id)) {
     people.push({ id: lead.id, name: lead.name, email: lead.email, title: lead.role, projectRole: "ADMIN" });
   }
   return people.sort((a, b) => a.name.localeCompare(b.name));

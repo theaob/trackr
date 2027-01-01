@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import { personLabel } from "@/lib/people";
 import { useRouter } from "next/navigation";
 import { DragDropContext, DropResult } from "@hello-pangea/dnd";
 import { Project, Issue, User, IssueStatus, PriorityLevel, Sprint, WorkflowStatus, WorkflowTransition, Version } from "@/types";
@@ -347,9 +348,11 @@ export default function KanbanBoard({
     }
 
     if (groupBy === "ASSIGNEE") {
-      const userLanes: Swimlane[] = users.map((u) => ({
+      // Someone deactivated keeps a lane only while it has cards to hand over.
+      const lanePeople = users.filter((u) => !u.deactivatedAt || issues.some((i) => i.assigneeId === u.id));
+      const userLanes: Swimlane[] = lanePeople.map((u) => ({
         id: u.id,
-        title: u.name,
+        title: personLabel(u),
         user: u,
       }));
       userLanes.push({
@@ -384,7 +387,7 @@ export default function KanbanBoard({
     }
 
     return [{ id: "ALL", title: "" }];
-  }, [groupBy, users, epics]);
+  }, [groupBy, issues, users, epics]);
 
   // Get issues for a specific cell (swimlane + status)
   const getCellIssues = (swimlaneId: string, status: IssueStatus): Issue[] => {

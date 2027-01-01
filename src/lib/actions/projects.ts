@@ -1,11 +1,14 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { revalidatePath } from "next/cache";
 import { BoardType } from "@/types";
 import { PUBLIC_USER_SELECT } from "@/lib/auth/publicUser";
 import {
+  AuthError,
   accessibleProjectIds,
+  listedProjectIds,
   canAccessProject,
   isProjectTeamMember,
   teamProjectIds,
@@ -70,14 +73,15 @@ function backfillLegacyProjectMembers(): Promise<void> {
 
 /**
  * Projects the caller can see: those they lead or belong to, plus any project
- * published to anonymous viewers. Works without a session.
+ * published to anonymous viewers. Archived ones are left out. Works without a
+ * session.
  */
 export async function getProjects() {
   try {
     const user = await getCurrentUser();
     await backfillLegacyProjectMembers();
 
-    const ids = await accessibleProjectIds(user?.id ?? null);
+    const ids = await listedProjectIds(user?.id ?? null);
     if (ids.length === 0) return [];
 
     const [projects, teamIds] = await Promise.all([
@@ -119,13 +123,15 @@ export async function getProjectByKey(key: string) {
 }
 
 /**
- * The user directory, limited to fields that are safe in a browser payload.
- * Credential columns are never selected.
+ * Everyone who can be given a part in a project, limited to fields that are
+ * safe in a browser payload. Deactivated accounts are left out, and credential
+ * columns are never selected.
  */
 export async function getAllUsers() {
   try {
     await requireUser();
     return await prisma.user.findMany({
+      where: { deactivatedAt: null },
       select: PUBLIC_USER_SELECT,
       orderBy: { name: "asc" },
     });
@@ -136,7 +142,9 @@ export async function getAllUsers() {
 }
 
 /**
- * Members of a single project, for assignee and mention pickers.
+ * Members of a single project, for assignee and mention pickers. Deactivated
+ * ones are included and marked, so their name still shows on old work; pickers
+ * leave them out (see activeUsers).
  *
  * On a published project this is readable by visitors and by signed-in
  * non-members, so email addresses are withheld from anyone who is not on the
@@ -150,11 +158,11 @@ export async function getProjectUsers(projectId: string) {
     const [members, project] = await Promise.all([
       prisma.projectMember.findMany({
         where: { projectId },
-        select: { user: { select: PUBLIC_USER_SELECT } },
+        select: { user: { select: { ...PUBLIC_USER_SELECT, deactivatedAt: true } } },
       }),
       prisma.project.findUnique({
         where: { id: projectId },
-        select: { lead: { select: PUBLIC_USER_SELECT } },
+        select: { lead: { select: { ...PUBLIC_USER_SELECT, deactivatedAt: true } } },
       }),
     ]);
 
@@ -199,6 +207,10 @@ export async function createProject(data: {
     // The creator always gets administrator access, so a new project is never
     // left without an owner, and is never visible to anyone else by default.
     const leadId = data.leadId || user.id;
+    if (leadId !== user.id) {
+      const lead = await prisma.user.findUnique({ where: { id: leadId }, select: { deactivatedAt: true } });
+      if (!lead || lead.deactivatedAt) return { success: false, error: "Choose a lead with an active account." };
+    }
     const memberRoles = new Map<string, string>([[user.id, "ADMIN"]]);
     memberRoles.set(leadId, "ADMIN");
 
@@ -237,6 +249,7 @@ export async function createProject(data: {
   }
 }
 
+/** Every project the caller can see, archived ones included, with its counts. */
 export async function getAllProjectsWithStats() {
   try {
     const user = await getCurrentUser();
@@ -292,6 +305,7 @@ export async function getAllProjectsWithStats() {
       lead: hideLeadEmail(p, teamIds).lead,
       leadId: p.leadId,
       allowAnonymousViewers: p.allowAnonymousViewers,
+      archivedAt: p.archivedAt,
       members: p.members,
       totalIssues: p._count.issues,
       openIssues: openByProject.get(p.id) ?? 0,
@@ -340,6 +354,32 @@ export async function updateProject(
     return { success: true as const, project: updated };
   } catch (error) {
     return toActionError(error, "Failed to update project");
+  }
+}
+
+/**
+ * Archive a project, which makes it read-only and takes it out of lists and
+ * searches, or restore it. For its administrators, who can undo it any time.
+ */
+export async function setProjectArchived(id: string, archived: boolean) {
+  try {
+    await requireProjectPermission(id, "PROJECT_ADMIN", { evenIfArchived: true });
+    const current = await prisma.project.findUnique({ where: { id }, select: { archivedAt: true } });
+    if (!current) throw new AuthError("Project not found.", 404);
+
+    const project = await prisma.project.update({
+      where: { id },
+      // Archiving again keeps the original date.
+      data: { archivedAt: archived ? current.archivedAt ?? new Date() : null },
+      select: { key: true, archivedAt: true },
+    });
+    publishChange(id);
+    try {
+      revalidatePath("/", "layout");
+    } catch {}
+    return { success: true as const, archivedAt: project.archivedAt };
+  } catch (error) {
+    return toActionError(error, archived ? "Failed to archive project" : "Failed to restore project");
   }
 }
 

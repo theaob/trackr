@@ -40,7 +40,8 @@ export interface User {
   role: string;
   canCreateProjects?: boolean;
   isInstanceAdmin?: boolean;
-  /** Only on the signed-in user: the redesigned shell, while it is opt-in. */
+  /** Set while the account can't sign in. Only where a list marks such people. */
+  deactivatedAt?: string | Date | null;
 }
 
 export interface Comment {
@@ -329,6 +330,8 @@ export interface Project {
   boardType: BoardType;
   /** When true, visitors with no session get read-only access. */
   allowAnonymousViewers?: boolean;
+  /** Set while the project is archived, and so read-only. */
+  archivedAt?: string | Date | null;
   leadId: string | null;
   lead?: User | null;
   members?: ProjectMember[];

@@ -6,8 +6,9 @@ import { attachStatusColors } from "@/lib/statusColorLookup";
 import { revalidatePath } from "next/cache";
 import { triggerWebhooks } from "@/lib/webhookEvents";
 import {
-  accessibleProjectIds,
+  assertNotArchived,
   canAccessProject,
+  listedProjectIds,
   projectIdForIssue,
   requireProjectPermission,
   toActionError,
@@ -40,7 +41,7 @@ export async function searchLinkableIssues(issueId: string, query: string) {
     const trimmed = query.trim();
 
     const user = await getCurrentUser();
-    const projectIds = await accessibleProjectIds(user?.id ?? null);
+    const projectIds = await listedProjectIds(user?.id ?? null);
     if (projectIds.length === 0) return [];
 
     const [asSource, asTarget] = await Promise.all([
@@ -99,6 +100,7 @@ export async function createIssueLink(data: {
     if (!(await canAccessProject(target.projectId))) {
       return { success: false as const, error: "You do not have access to that issue." };
     }
+    await assertNotArchived(target.projectId);
 
     // A symmetric type reads the same from either side, so a reversed pair
     // would just be a redundant second row for the same relationship.

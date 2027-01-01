@@ -59,6 +59,8 @@ try {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  // This machine's own data (session secret, uploads, backups) isn't part of the app.
+  outputFileTracingExcludes: { "/**": ["./data/**/*", "./e2e-data/**/*"] },
   reactStrictMode: false, // helps with @hello-pangea/dnd animations in development
   env: {
     GIT_COMMIT: commitHash,

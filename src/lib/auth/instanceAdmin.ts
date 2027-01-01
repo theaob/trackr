@@ -13,15 +13,16 @@ let confirmed = false;
 export async function ensureInstanceAdminExists(): Promise<void> {
   if (confirmed) return;
 
-  const admins = await prisma.user.count({ where: { isInstanceAdmin: true } });
+  const admins = await prisma.user.count({ where: { isInstanceAdmin: true, deactivatedAt: null } });
   if (admins === 0) {
     const owner =
       (await prisma.user.findFirst({
-        where: { canCreateProjects: true },
+        where: { canCreateProjects: true, deactivatedAt: null },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         select: { id: true },
       })) ??
       (await prisma.user.findFirst({
+        where: { deactivatedAt: null },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         select: { id: true },
       }));

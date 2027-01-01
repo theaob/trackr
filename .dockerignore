@@ -18,3 +18,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .DS_Store
+# Local data, including backups, which hold password hashes
+data
+e2e-data

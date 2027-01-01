@@ -3,7 +3,7 @@
 import { addDays } from "date-fns";
 import prisma from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { accessibleProjectIds } from "@/lib/auth/guards";
+import { listedProjectIds } from "@/lib/auth/guards";
 import { attachStatusColors } from "@/lib/statusColorLookup";
 
 export interface HomeIssue {
@@ -32,10 +32,10 @@ const ASSIGNED_LIMIT = 25;
 
 /**
  * Where the caller's open work is: assigned to them, in a project they can
- * still read, and not in a done-category status of that project's workflow.
+ * still read (and isn't archived), and not in a done-category status of that project's workflow.
  */
 async function openAssignedWhere(userId: string) {
-  const projectIds = await accessibleProjectIds(userId);
+  const projectIds = await listedProjectIds(userId);
   if (projectIds.length === 0) return null;
 
   const doneStatuses = await prisma.workflowStatus.findMany({

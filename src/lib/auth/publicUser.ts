@@ -13,6 +13,9 @@ export const PUBLIC_USER_SELECT = {
   canCreateProjects: true,
 } as const;
 
+/** Shown to someone who proved who they are but may no longer sign in. */
+export const DEACTIVATED_MESSAGE = "This account has been deactivated. Ask an administrator if you think that's a mistake.";
+
 export interface SessionUser {
   id: string;
   name: string;

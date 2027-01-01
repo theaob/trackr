@@ -3,10 +3,11 @@
 import React, { useState, useEffect } from "react";
 import { User } from "@/types";
 import { updateUserProjectPermission } from "@/lib/actions/projects";
-import { getInstanceUsers, setSelfRegistrationOpen, setUserInstanceAdmin } from "@/lib/actions/instanceAdmins";
+import { getInstanceUsers, reactivateUser, setSelfRegistrationOpen, setUserInstanceAdmin } from "@/lib/actions/instanceAdmins";
 import { isSelfRegistrationOpen } from "@/lib/actions/auth";
 import { useCurrentUser } from "@/context/UserContext";
 import UserAvatar from "@/components/common/UserAvatar";
+import { cn } from "@/components/ui/cn";
 import {
   Users,
   Search,
@@ -19,6 +20,9 @@ import {
   Unlock,
 } from "lucide-react";
 import { Tooltip } from "@/components/ui/Popover";
+import { Button } from "@/components/ui/Button";
+import { activeUsers } from "@/lib/people";
+import DeactivateUserDialog from "./DeactivateUserDialog";
 
 export default function UsersSettingsTab() {
   const { currentUser } = useCurrentUser();
@@ -28,6 +32,7 @@ export default function UsersSettingsTab() {
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState<boolean | null>(null);
   const [updatingRegistration, setUpdatingRegistration] = useState(false);
+  const [deactivating, setDeactivating] = useState<User | null>(null);
   const [message, setMessage] = useState<{
     type: "success" | "error";
     text: string;
@@ -135,6 +140,30 @@ export default function UsersSettingsTab() {
     }
   };
 
+  const handleDeactivated = (user: User, deactivatedAt: string | Date | null, openIssues: number) => {
+    setDeactivating(null);
+    setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, deactivatedAt } : u)));
+    setMessage({
+      type: "success",
+      text:
+        `${user.name} is deactivated and signed out.` +
+        (openIssues > 0 ? ` ${openIssues} open ${openIssues === 1 ? "issue is" : "issues are"} still assigned to them.` : ""),
+    });
+  };
+
+  const handleReactivate = async (user: User) => {
+    setUpdatingUserId(user.id);
+    setMessage(null);
+    const result = await reactivateUser(user.id);
+    setUpdatingUserId(null);
+    if (result.success) {
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, deactivatedAt: null } : u)));
+      setMessage({ type: "success", text: `${user.name} can sign in again. Access tokens they had need to be made anew.` });
+    } else {
+      setMessage({ type: "error", text: result.error || "Failed to reactivate the account." });
+    }
+  };
+
   const renderSwitch = ({
     on,
     busy,
@@ -172,7 +201,9 @@ export default function UsersSettingsTab() {
     </Tooltip>
   );
 
-  const filteredUsers = users.filter((u) => {
+  const active = activeUsers(users);
+  // Deactivated accounts go last; the rest keep their order by name.
+  const filteredUsers = [...active, ...users.filter((u) => u.deactivatedAt)].filter((u) => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
     return (
@@ -182,10 +213,18 @@ export default function UsersSettingsTab() {
     );
   });
 
-  const creatorsCount = users.filter((u) => !!u.canCreateProjects).length;
+  const creatorsCount = active.filter((u) => !!u.canCreateProjects).length;
 
   return (
     <div className="space-y-6">
+      {deactivating && (
+        <DeactivateUserDialog
+          user={deactivating}
+          successors={active.filter((u) => u.id !== deactivating.id)}
+          onClose={() => setDeactivating(null)}
+          onDeactivated={(at, openIssues) => handleDeactivated(deactivating, at, openIssues)}
+        />
+      )}
       {/* Informational Banner */}
       <div className="bg-surface border border-subtle rounded-lg p-5 shadow-2xs">
         <div className="flex items-start gap-4">
@@ -202,7 +241,7 @@ export default function UsersSettingsTab() {
 
             <div className="flex items-center gap-4 mt-3 pt-3 border-t border-subtle text-xs">
               <span className="text-muted">
-                Total Users: <strong className="text-ink font-semibold">{users.length}</strong>
+                Active Users: <strong className="text-ink font-semibold">{active.length}</strong>
               </span>
               <span className="text-muted">•</span>
               <span className="text-muted">
@@ -213,9 +252,17 @@ export default function UsersSettingsTab() {
               <span className="text-muted">
                 Restricted:{" "}
                 <strong className="text-ink-2 font-semibold">
-                  {users.length - creatorsCount}
+                  {active.length - creatorsCount}
                 </strong>
               </span>
+              {users.length > active.length && (
+                <>
+                  <span className="text-muted">•</span>
+                  <span className="text-muted">
+                    Deactivated: <strong className="text-ink-2 font-semibold">{users.length - active.length}</strong>
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -291,10 +338,11 @@ export default function UsersSettingsTab() {
         ) : (
           <div className="divide-y divide-subtle">
             <div className="bg-page/70 px-4 py-2.5 grid grid-cols-12 text-[11px] font-semibold text-ink-2 uppercase tracking-wider">
-              <span className="col-span-6 sm:col-span-4">User</span>
-              <span className="hidden sm:block sm:col-span-2">Role</span>
-              <span className="col-span-3 text-right">Create Projects</span>
-              <span className="col-span-3 text-right">Instance Admin</span>
+              <span className="col-span-4">User</span>
+              <span className="col-span-2">Role</span>
+              <span className="col-span-2 text-right">Create Projects</span>
+              <span className="col-span-2 text-right">Instance Admin</span>
+              <span className="col-span-2 text-right">Account</span>
             </div>
 
             {filteredUsers.map((user) => {
@@ -308,11 +356,14 @@ export default function UsersSettingsTab() {
                   className="px-4 py-3.5 grid grid-cols-12 items-center hover:bg-page/50 transition-colors"
                 >
                   {/* User info */}
-                  <div className="col-span-6 sm:col-span-4 flex items-center gap-3 min-w-0 pr-2">
+                  <div className="col-span-4 flex items-center gap-3 min-w-0 pr-2">
                     <UserAvatar user={user} size="md" />
                     <div className="min-w-0 leading-tight">
                       <div className="text-xs font-semibold text-ink truncate">
                         {user.name}
+                        {user.deactivatedAt && (
+                          <span className="ml-1.5 rounded-full bg-surface-sunk px-1.5 text-[11px] font-medium text-ink-2">Deactivated</span>
+                        )}
                       </div>
                       {user.email && (
                         <div className="text-[11px] text-muted truncate">
@@ -323,14 +374,14 @@ export default function UsersSettingsTab() {
                   </div>
 
                   {/* Role */}
-                  <div className="hidden sm:block sm:col-span-2 min-w-0">
+                  <div className="col-span-2 min-w-0">
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-surface-sunk text-ink-2 border border-subtle truncate max-w-full">
                       {user.role || "Member"}
                     </span>
                   </div>
 
                   {/* Project creation */}
-                  <div className="col-span-3 flex items-center justify-end gap-2">
+                  <div className={cn("col-span-2 flex items-center justify-end gap-2", user.deactivatedAt && "invisible")}>
                     <span
                       className={`hidden md:inline-flex items-center gap-1 text-[11px] font-medium ${
                         hasPerm ? "text-success" : "text-muted"
@@ -358,7 +409,7 @@ export default function UsersSettingsTab() {
                   </div>
 
                   {/* Instance admin */}
-                  <div className="col-span-3 flex items-center justify-end gap-2">
+                  <div className={cn("col-span-2 flex items-center justify-end gap-2", user.deactivatedAt && "invisible")}>
                     {isAdmin && (
                       <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-medium text-accent">
                         <Shield className="w-3 h-3" />
@@ -372,6 +423,20 @@ export default function UsersSettingsTab() {
                       label: `Make ${user.name} an instance administrator`,
                       onClick: () => handleToggleInstanceAdmin(user),
                     })}
+                  </div>
+
+                  <div className="col-span-2 flex items-center justify-end">
+                    {user.deactivatedAt ? (
+                      <Button size="sm" loading={isUpdating} onClick={() => handleReactivate(user)} aria-label={`Reactivate ${user.name}`}>
+                        Reactivate
+                      </Button>
+                    ) : user.id === currentUser?.id ? (
+                      <span className="text-[11px] text-muted">You</span>
+                    ) : (
+                      <Button size="sm" disabled={isUpdating} onClick={() => setDeactivating(user)} aria-label={`Deactivate ${user.name}`}>
+                        Deactivate
+                      </Button>
+                    )}
                   </div>
                 </div>
               );

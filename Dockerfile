@@ -85,6 +85,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@prisma ./node_modul
 # Operator tooling. Plain CommonJS, so it runs with the node already in the
 # image: docker exec -it tamam-app node scripts/set-password.cjs <email>
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/set-password.cjs ./scripts/set-password.cjs
+# With the container stopped: see "Backups" in the README.
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/restore-backup.cjs ./scripts/restore-backup.cjs
 
 # Copy entrypoint script
 COPY --chown=nextjs:nodejs docker-entrypoint.sh ./docker-entrypoint.sh

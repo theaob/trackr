@@ -48,8 +48,11 @@ async function withProjectAccess(projectId: string, userIds: string[]): Promise<
     select: { leadId: true, allowAnonymousViewers: true },
   });
   if (!project) return [];
+  const active = new Set(
+    (await prisma.user.findMany({ where: { id: { in: userIds }, deactivatedAt: null }, select: { id: true } })).map((u) => u.id)
+  );
   // A published project is readable by anyone, members or not.
-  if (project.allowAnonymousViewers) return userIds;
+  if (project.allowAnonymousViewers) return userIds.filter((id) => active.has(id));
 
   const members = await prisma.projectMember.findMany({
     where: { projectId, userId: { in: userIds } },
@@ -57,7 +60,7 @@ async function withProjectAccess(projectId: string, userIds: string[]): Promise<
   });
   const allowed = new Set(members.map((m) => m.userId));
   if (project.leadId) allowed.add(project.leadId);
-  return userIds.filter((id) => allowed.has(id));
+  return userIds.filter((id) => active.has(id) && allowed.has(id));
 }
 
 /**

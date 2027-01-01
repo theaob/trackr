@@ -1,6 +1,6 @@
 import prisma from "@/lib/db";
 import { IdTokenClaims, verifyIdToken } from "@/lib/auth/oidc";
-import { PUBLIC_USER_SELECT, SessionUser } from "@/lib/auth/publicUser";
+import { DEACTIVATED_MESSAGE, PUBLIC_USER_SELECT, SessionUser } from "@/lib/auth/publicUser";
 
 export interface SsoConfigRecord {
   id: string;
@@ -114,7 +114,7 @@ async function provisionFromClaims(
 
   const existing = await prisma.user.findUnique({
     where: { email },
-    select: { id: true, ssoSubjectId: true, authProvider: true },
+    select: { id: true, ssoSubjectId: true, authProvider: true, deactivatedAt: true },
   });
 
   if (existing) {
@@ -140,6 +140,10 @@ async function provisionFromClaims(
         error: "This account is already linked to a different SSO identity.",
         status: 409,
       };
+    }
+
+    if (existing.deactivatedAt) {
+      return { success: false, error: DEACTIVATED_MESSAGE, status: 403 };
     }
 
     const user = await prisma.user.update({

@@ -26,7 +26,7 @@ const UNCHECKED: Record<string, string> = {
   "webhooks.ts:validateWebhookJql": "parses its input, reads nothing",
 };
 
-const CHECK = /\b(require\w+|canAccessProject|checkProjectPermission|accessibleProjectIds)\(/;
+const CHECK = /\b(require\w+|canAccessProject|checkProjectPermission|accessibleProjectIds|listedProjectIds)\(/;
 const SRC = path.resolve("src");
 
 function serverActionFiles(): string[] {

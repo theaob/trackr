@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateBearer } from "@/lib/auth/bearer";
-import { accessibleProjectIds, teamProjectIds } from "@/lib/auth/guards";
+import { accessibleProjectIds, listedProjectIds, teamProjectIds } from "@/lib/auth/guards";
 import prisma from "@/lib/db";
 import { prepareTql } from "@/lib/tql/prepare";
 
@@ -38,12 +38,14 @@ export async function GET(request: NextRequest) {
     ? Math.min(Math.max(parseInt(limitParam, 10) || DEFAULT_LIMIT, 1), MAX_LIMIT)
     : DEFAULT_LIMIT;
 
-  let where: any = { projectId: { in: allowedProjectIds } };
+  // Archived projects are only searched when the request names them.
+  const listedIds = await listedProjectIds(auth.user.id, tqlParam ?? undefined);
+  let where: any = { projectId: { in: listedIds } };
   let orderBy: any = { createdAt: "desc" };
 
   if (tqlParam && tqlParam.trim()) {
     const compiled = await prepareTql(tqlParam, {
-      projectIds: allowedProjectIds,
+      projectIds: listedIds,
       userId: auth.user.id,
       emailMatchProjectIds: Array.from(await teamProjectIds(auth.user.id)),
     });

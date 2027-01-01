@@ -2,7 +2,7 @@
 
 import prisma from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { accessibleProjectIds, checkProjectPermission, teamProjectIds } from "@/lib/auth/guards";
+import { accessibleProjectIds, checkProjectPermission, listedProjectIds, teamProjectIds } from "@/lib/auth/guards";
 import { allowedNextStatusNames } from "@/lib/workflowDisplay";
 import { attachStatusColors } from "@/lib/statusColorLookup";
 import {
@@ -32,6 +32,7 @@ export async function searchSpotlightPeople(query: string): Promise<SpotlightPer
     if (projectIds.length === 0) return [];
     const people = await prisma.user.findMany({
       where: {
+        deactivatedAt: null,
         OR: [{ projectMembers: { some: { projectId: { in: projectIds } } } }, { ledProjects: { some: { id: { in: projectIds } } } }],
       },
       select: { id: true, name: true, avatarUrl: true },
@@ -44,11 +45,11 @@ export async function searchSpotlightPeople(query: string): Promise<SpotlightPer
   }
 }
 
-/** The projects the ⌘K panel can jump to: the ones the caller can read. */
+/** The projects the ⌘K panel can jump to: the ones the caller can read, without archived ones. */
 export async function getSpotlightProjects(): Promise<SpotlightProject[]> {
   try {
     const user = await getCurrentUser();
-    const ids = await accessibleProjectIds(user?.id ?? null);
+    const ids = await listedProjectIds(user?.id ?? null);
     if (ids.length === 0) return [];
     return await prisma.project.findMany({
       where: { id: { in: ids } },
@@ -64,7 +65,8 @@ export async function getSpotlightProjects(): Promise<SpotlightProject[]> {
 /**
  * Issues for the ⌘K panel, from every project the caller can read. Each word
  * must appear in the key or the title. A query that names a key ("APOLLO-3",
- * or "3" while viewing Apollo) always puts that issue first.
+ * or "3" while viewing Apollo) always puts that issue first, and is the only
+ * way to find one in an archived project.
  */
 export async function searchSpotlightIssues(
   query: string,
@@ -75,8 +77,9 @@ export async function searchSpotlightIssues(
 
   try {
     const user = await getCurrentUser();
-    const projectIds = await accessibleProjectIds(user?.id ?? null);
-    if (projectIds.length === 0) return [];
+    const readableIds = await accessibleProjectIds(user?.id ?? null);
+    if (readableIds.length === 0) return [];
+    const projectIds = await listedProjectIds(user?.id ?? null);
 
     const words = q.split(/\s+/).filter(Boolean).slice(0, 6);
     const exactKey = issueKeyForQuery(q, currentProjectKey);
@@ -104,7 +107,7 @@ export async function searchSpotlightIssues(
         take: 40,
       }),
       exactKey
-        ? prisma.issue.findFirst({ where: { key: exactKey, projectId: { in: projectIds } }, select })
+        ? prisma.issue.findFirst({ where: { key: exactKey, projectId: { in: readableIds } }, select })
         : Promise.resolve(null),
     ]);
 

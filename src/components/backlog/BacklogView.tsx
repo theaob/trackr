@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { activeUsers } from "@/lib/people";
 import { useRouter } from "next/navigation";
 import { Project, Issue, User, Sprint, IssueType, PriorityLevel, WorkflowStatus, Version } from "@/types";
 import { PriorityIcon } from "@/components/common/IssueIcons";
@@ -1166,7 +1167,7 @@ export default function BacklogView({
               </MenuTrigger>
               <MenuContent className="max-h-80 overflow-y-auto">
                 <MenuItem onSelect={() => updateSelected({ assigneeId: null }, "assignee")}>Unassigned</MenuItem>
-                {users.map((u) => (
+                {activeUsers(users).map((u) => (
                   <MenuItem key={u.id} icon={<UserAvatar user={u} size="xs" />} onSelect={() => updateSelected({ assigneeId: u.id }, "assignee")}>
                     {u.name}
                   </MenuItem>

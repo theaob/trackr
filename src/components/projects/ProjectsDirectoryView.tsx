@@ -20,6 +20,7 @@ import {
   Layers,
 } from "lucide-react";
 import { Tooltip } from "@/components/ui/Popover";
+import { Segmented } from "@/components/ui/Segmented";
 
 interface ProjectStats {
   id: string;
@@ -33,6 +34,7 @@ interface ProjectStats {
   openIssues: number;
   activeSprint?: string | null;
   boardType?: string;
+  archivedAt?: string | Date | null;
 }
 
 interface ProjectsDirectoryViewProps {
@@ -48,6 +50,7 @@ export default function ProjectsDirectoryView({
   const [projects, setProjects] = useState<ProjectStats[]>(initialProjects);
   const [searchQuery, setSearchQuery] = useState("");
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
   // Without a session this leaves the projects published to anonymous viewers.
   const userAccessibleProjects = useMemo(
@@ -55,15 +58,18 @@ export default function ProjectsDirectoryView({
     [projects, currentUser]
   );
 
+  const archivedCount = userAccessibleProjects.filter((p) => p.archivedAt).length;
+
   const filteredProjects = useMemo(() => {
-    if (!searchQuery.trim()) return userAccessibleProjects;
+    const listed = userAccessibleProjects.filter((p) => !!p.archivedAt === showArchived);
+    if (!searchQuery.trim()) return listed;
     const q = searchQuery.toLowerCase();
-    return userAccessibleProjects.filter(
+    return listed.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
         p.key.toLowerCase().includes(q)
     );
-  }, [userAccessibleProjects, searchQuery]);
+  }, [userAccessibleProjects, searchQuery, showArchived]);
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-y-auto bg-page/50">
@@ -89,7 +95,7 @@ export default function ProjectsDirectoryView({
         </div>
 
         {/* Search Input */}
-        <div className="max-w-7xl mx-auto mt-4 sm:mt-5">
+        <div className="max-w-7xl mx-auto mt-4 sm:mt-5 flex flex-wrap items-center gap-3">
           <div className="relative w-full sm:w-72">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
@@ -100,6 +106,17 @@ export default function ProjectsDirectoryView({
               className="w-full pl-9 pr-3 py-1.5 text-xs bg-surface-sunk hover:bg-subtle focus:bg-surface border border-transparent focus:border-accent rounded-md transition-all text-ink"
             />
           </div>
+          {(archivedCount > 0 || showArchived) && (
+            <Segmented
+              label="Which projects"
+              value={showArchived ? "archived" : "active"}
+              onChange={(v) => setShowArchived(v === "archived")}
+              options={[
+                { value: "active", label: "Active" },
+                { value: "archived", label: `Archived (${archivedCount})` },
+              ]}
+            />
+          )}
         </div>
       </div>
 
@@ -140,6 +157,9 @@ export default function ProjectsDirectoryView({
                           <span className="text-[11px] font-mono font-semibold text-muted">
                             {project.key}
                           </span>
+                          {project.archivedAt && (
+                            <span className="rounded-full bg-surface-sunk px-1.5 text-[11px] font-medium text-ink-2">Archived</span>
+                          )}
                         </div>
                       </div>
                     </div>

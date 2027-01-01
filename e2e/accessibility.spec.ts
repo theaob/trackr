@@ -8,6 +8,9 @@ import AxeBuilder from "@axe-core/playwright";
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 async function checkWithAxe(page: Page, name: string, include?: string) {
+  // After an action Next swaps the <title> for a fresh one, and on a busy machine it's missing for
+  // up to a third of a second in between. One that never comes back still fails, here.
+  await expect(page).toHaveTitle(/\S/);
   const builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
   if (include) builder.include(include);
   const results = await builder.analyze();
@@ -451,11 +454,63 @@ test.describe.serial("accessibility", () => {
     await page.goto("/settings");
     await expect(page.getByRole("heading", { level: 1, name: "System settings" })).toBeVisible();
     const system = page.getByRole("navigation", { name: "System settings" });
-    for (const section of ["Users", "Single sign-on", "About this install"]) {
+    for (const section of ["Users", "Single sign-on", "Backups", "About this install"]) {
       await system.getByRole("button", { name: section }).click();
       await expect(page.getByRole("heading", { level: 2, name: section, exact: true })).toBeVisible();
       await expectNoSeriousViolations(page, `System settings, ${section.toLowerCase()}`);
     }
+  });
+
+  test("backups: made, downloaded, deleted", async () => {
+    await page.goto("/settings?section=backups");
+    await expect(page.getByText("No backups yet.")).toBeVisible();
+    await page.getByRole("button", { name: "Back up now" }).click();
+    const table = page.getByRole("table", { name: "Backups" });
+    await expect(table.getByText("Made by hand")).toBeVisible();
+    await expectNoSeriousViolations(page, "Backups, with one");
+
+    const [download] = await Promise.all([page.waitForEvent("download"), table.getByRole("link", { name: /^Download the backup/ }).click()]);
+    expect(download.suggestedFilename()).toMatch(/^tamam-\d{8}-\d{6}-manual\.tar\.gz$/);
+
+    await table.getByRole("button", { name: /^Delete the backup/ }).click();
+    await page.getByRole("button", { name: "Delete backup" }).click();
+    await expect(page.getByText("No backups yet.")).toBeVisible();
+  });
+
+  test("deactivating an account, and reactivating it", async () => {
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Deactivate Grace Hopper" }).click();
+    const dialog = page.getByRole("dialog", { name: "Deactivate Grace Hopper?" });
+    await expect(dialog.getByRole("button", { name: "Deactivate" })).toBeEnabled();
+    await expectNoSeriousViolations(page, "Deactivate dialog", "[role=dialog]");
+    await dialog.getByRole("button", { name: "Deactivate" }).click();
+    await expect(dialog).toBeHidden();
+    const reactivate = page.getByRole("button", { name: "Reactivate Grace Hopper" });
+    await expect(reactivate).toBeVisible();
+    await expectNoSeriousViolations(page, "Users, one deactivated");
+    await reactivate.click();
+    await expect(page.getByRole("button", { name: "Deactivate Grace Hopper" })).toBeVisible();
+  });
+
+  test("archiving a project, and restoring it", async () => {
+    await page.goto("/projects/APOLLO/settings");
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await page.getByRole("button", { name: "Archive project" }).click();
+    const banner = page.getByText("This project is archived.");
+    await expect(banner).toBeVisible();
+    await expectNoSeriousViolations(page, "Settings, archived project");
+    await page.goto("/projects/APOLLO/board");
+    await expect(banner).toBeVisible();
+    await expectNoSeriousViolations(page, "Board, archived project");
+
+    await page.goto("/projects");
+    await page.getByRole("button", { name: /^Archived/ }).click();
+    await expect(page.getByRole("link", { name: /Apollo/ }).first()).toBeVisible();
+    await expectNoSeriousViolations(page, "Projects, archived");
+
+    await page.goto("/projects/APOLLO/board");
+    await page.getByRole("button", { name: "Restore project" }).click();
+    await expect(banner).toBeHidden();
   });
 
   test("Claude: a token from the dialog, then the MCP endpoint", async () => {

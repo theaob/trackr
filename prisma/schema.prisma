@@ -21,6 +21,9 @@ model User {
   // Part of every session cookie. Bumping it (password change, "sign out
   // everywhere") invalidates every cookie issued before.
   sessionVersion    Int        @default(0)
+  // Set while the account is deactivated: it can't sign in, its access tokens
+  // stop working and it isn't offered for new work. What it did stays.
+  deactivatedAt     DateTime?
   // The redesigned shell (rail, Home, Inbox), opt-in for one release.
   // No longer read since 0.39.0, when the redesigned layout became the only one.
   // Kept so upgrading needs no destructive migration.
@@ -55,6 +58,9 @@ model Project {
   // Grants VIEWER (read-only) access to visitors with no session. Off by
   // default: a project is private until someone deliberately publishes it.
   allowAnonymousViewers Boolean @default(false)
+  // Set while the project is archived: still readable, but nothing in it can
+  // change, and lists and searches leave it out.
+  archivedAt  DateTime?
   leadId      String?
   lead        User?    @relation(fields: [leadId], references: [id])
   members     ProjectMember[]
@@ -543,6 +549,11 @@ model InstanceSettings {
   id                    String   @id @default("default")
   // Whether anyone can create a local account from the sign-in page.
   allowSelfRegistration Boolean  @default(true)
+  // Back up every day, keeping this many of those backups.
+  automaticBackups      Boolean  @default(false)
+  automaticBackupsKept  Int      @default(7)
+  // Why the last automatic backup failed; null once one succeeds.
+  lastBackupError       String?
   updatedAt             DateTime @updatedAt
 }
 

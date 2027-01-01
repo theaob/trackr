@@ -11,6 +11,7 @@ import {
   startSession,
 } from "@/lib/auth/session";
 import { AuthError, requireInstanceAdmin, requireUser, toActionError } from "@/lib/auth/guards";
+import { DEACTIVATED_MESSAGE } from "@/lib/auth/publicUser";
 import { loadSsoConfig, ssoHasVerificationKey } from "@/lib/auth/sso";
 import {
   clientAddressFrom,
@@ -142,7 +143,7 @@ export async function loginWithCredentials(email: string, password?: string) {
 
     const user = await prisma.user.findUnique({
       where: { email: trimmedEmail },
-      select: { id: true, passwordHash: true },
+      select: { id: true, passwordHash: true, deactivatedAt: true },
     });
 
     if (!user || !user.passwordHash) {
@@ -169,6 +170,9 @@ export async function loginWithCredentials(email: string, password?: string) {
       return genericFailure;
     }
     signInByAccount.reset(trimmedEmail);
+
+    // Said only to someone with the right password, so it gives nothing away.
+    if (user.deactivatedAt) return { success: false as const, error: DEACTIVATED_MESSAGE };
 
     if (needsRehash) {
       await prisma.user.update({

@@ -15,6 +15,9 @@ import {
 import { ensureProjectMembersSeeded } from "@/lib/projectMembers";
 import { RoleAuthority, authorityOfRole, canManageRoleWithAuthority } from "@/lib/permissions";
 
+/** A member as the Members list shows them, with a mark on deactivated accounts. */
+const MEMBER_USER_SELECT = { ...PUBLIC_USER_SELECT, deactivatedAt: true } as const;
+
 const VALID_BUILTIN_ROLES: BuiltInRole[] = ["ADMIN", "MEMBER", "VIEWER"];
 
 const ROLE_CEILING_ERROR =
@@ -42,6 +45,13 @@ async function loadRoleCeiling(projectId: string, callerRole: ProjectRole) {
   };
 }
 
+/** A project's administrators besides this one, counting only people who can sign in. */
+function countOtherAdmins(projectId: string, userId: string): Promise<number> {
+  return prisma.projectMember.count({
+    where: { projectId, role: "ADMIN", userId: { not: userId }, user: { deactivatedAt: null } },
+  });
+}
+
 export async function getProjectMembers(projectId: string) {
   try {
     // The roster carries the team's email addresses, so it is restricted to
@@ -60,7 +70,7 @@ export async function getProjectMembers(projectId: string) {
     const members = await prisma.projectMember.findMany({
       where: { projectId },
       include: {
-        user: { select: PUBLIC_USER_SELECT },
+        user: { select: MEMBER_USER_SELECT },
         customRole: true,
       },
       orderBy: [
@@ -119,6 +129,10 @@ export async function addProjectMember(
     if (existing) {
       return { success: false, error: "User is already a member of this project" };
     }
+    const person = await prisma.user.findUnique({ where: { id: userId }, select: { deactivatedAt: true } });
+    if (!person || person.deactivatedAt) {
+      return { success: false, error: "That account doesn't exist or is deactivated." };
+    }
 
     const member = await prisma.projectMember.create({
       data: {
@@ -128,7 +142,7 @@ export async function addProjectMember(
         customRoleId: targetCustomRoleId,
       },
       include: {
-        user: { select: PUBLIC_USER_SELECT },
+        user: { select: MEMBER_USER_SELECT },
         customRole: true,
       },
     });
@@ -195,15 +209,15 @@ export async function updateProjectMemberRole(
     }
 
     if (targetRole !== "ADMIN") {
-      const [current, adminCount] = await Promise.all([
+      const [current, otherAdmins] = await Promise.all([
         prisma.projectMember.findUnique({
           where: { projectId_userId: { projectId, userId } },
           select: { role: true },
         }),
-        prisma.projectMember.count({ where: { projectId, role: "ADMIN" } }),
+        countOtherAdmins(projectId, userId),
       ]);
 
-      if (current?.role === "ADMIN" && adminCount <= 1) {
+      if (current?.role === "ADMIN" && otherAdmins === 0) {
         return {
           success: false,
           error: "A project must keep at least one administrator.",
@@ -223,7 +237,7 @@ export async function updateProjectMemberRole(
         customRoleId: targetCustomRoleId,
       },
       include: {
-        user: { select: PUBLIC_USER_SELECT },
+        user: { select: MEMBER_USER_SELECT },
         customRole: true,
       },
     });
@@ -254,15 +268,15 @@ export async function removeProjectMember(projectId: string, userId: string) {
       };
     }
 
-    const [target, adminCount] = await Promise.all([
+    const [target, otherAdmins] = await Promise.all([
       prisma.projectMember.findUnique({
         where: { projectId_userId: { projectId, userId } },
         select: { role: true },
       }),
-      prisma.projectMember.count({ where: { projectId, role: "ADMIN" } }),
+      countOtherAdmins(projectId, userId),
     ]);
 
-    if (target?.role === "ADMIN" && adminCount <= 1) {
+    if (target?.role === "ADMIN" && otherAdmins === 0) {
       return {
         success: false,
         error: "A project must keep at least one administrator.",

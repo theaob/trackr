@@ -4,7 +4,7 @@ import path from "path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Drives the real /api/mcp handler with the official MCP client, against a
 // throwaway database. The session module is not mocked: with no cookie, every
@@ -299,6 +299,33 @@ describe("MCP assigning", () => {
       expect(JSON.stringify(res.data), tool).toContain("role does not allow");
     }
     expect(await prisma.issue.count({ where: { projectId: ids.apollo } })).toBe(3);
+  });
+});
+
+describe("MCP and archived projects", () => {
+  afterEach(() => prisma.project.update({ where: { id: ids.apollo }, data: { archivedAt: null } }));
+
+  it("reads them by name, leaves them out otherwise, and changes nothing in them", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    await prisma.project.update({ where: { id: ids.apollo }, data: { archivedAt: new Date() } });
+
+    expect((await call(client, "list_projects")).data.projects.map((p: { key: string }) => p.key)).toEqual(["OPEN"]);
+    expect((await call(client, "get_project", { project: "APOLLO" })).data.archived).toContain("Read-only");
+    expect((await call(client, "search_issues")).data.total).toBe(1);
+    expect((await call(client, "search_issues", { project: "APOLLO" })).data.total).toBe(3);
+    expect((await call(client, "search_issues", { tql: "project = APOLLO" })).data.total).toBe(3);
+
+    for (const [tool, args] of [
+      ["update_issue", { issue: "APOLLO-2", title: "Changed" }],
+      ["assign_issues", { issues: ["APOLLO-2"], assignee: "me" }],
+      ["create_issue", { project: "APOLLO", title: "New" }],
+      ["add_comment", { issue: "APOLLO-2", text: "Hi" }],
+      ["create_sprint", { project: "APOLLO", name: "S" }],
+    ] as const) {
+      const res = await call(client, tool, args);
+      expect(res.isError, tool).toBe(true);
+      expect(JSON.stringify(res.data), tool).toContain("archived");
+    }
   });
 });
 

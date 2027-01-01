@@ -104,7 +104,7 @@ export default function ProjectAccessTab({
   const [deletingRole, setDeletingRole] = useState<CustomRole | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const canManage = currentUserRole === "ADMIN" || isProjectLead;
+  const canManage = (currentUserRole === "ADMIN" || isProjectLead) && !project.archivedAt;
   const setMembers = (update: (prev: ProjectMember[]) => ProjectMember[]) => {
     setMembersState((prev) => {
       const next = update(prev);
@@ -247,6 +247,9 @@ export default function ProjectAccessTab({
                                     <Crown className="h-3 w-3" aria-hidden="true" />
                                     Lead
                                   </span>
+                                )}
+                                {m.user.deactivatedAt && (
+                                  <span className="rounded-full bg-surface-sunk px-1.5 text-[11px] font-medium text-ink-2">Deactivated</span>
                                 )}
                               </span>
                               {m.user.email && <span className="block truncate text-xs text-muted">{m.user.email}</span>}

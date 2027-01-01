@@ -162,6 +162,12 @@ describe("SSO linking to existing accounts (AUDIT-26)", () => {
     expect(res.success).toBe(true);
   });
 
+  it("keeps a deactivated account out, whatever the provider says", async () => {
+    await prisma.user.updateMany({ where: { email: "newcomer@x.dev" }, data: { deactivatedAt: new Date() } });
+    const res = await loginWithIdToken(idToken({ sub: "idp-2", email: "newcomer@x.dev", email_verified: true }));
+    expect(res).toMatchObject({ success: false, status: 403, error: expect.stringContaining("deactivated") });
+  });
+
   it("links without the claim once an admin trusts the provider's emails", async () => {
     await prisma.user.create({ data: { name: "Local", email: "local@x.dev" } });
     await prisma.ssoConfig.update({ where: { id: "default" }, data: { trustUnverifiedEmails: true } });

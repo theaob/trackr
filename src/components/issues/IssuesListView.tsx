@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { activeUsers } from "@/lib/people";
 import { formatDistanceToNow } from "date-fns";
 import {
   ChevronLeft,
@@ -599,7 +600,7 @@ export default function IssuesListView({
                 </MenuTrigger>
                 <MenuContent className="max-h-80 overflow-y-auto">
                   <MenuItem onSelect={() => runBulk("unassign", () => bulkUpdateIssues(ids(), { assigneeId: null }))}>Unassigned</MenuItem>
-                  {users.map((u) => (
+                  {activeUsers(users).map((u) => (
                     <MenuItem key={u.id} icon={<UserAvatar user={u} size="xs" />} onSelect={() => runBulk("assign", () => bulkUpdateIssues(ids(), { assigneeId: u.id }))}>
                       {u.name}
                     </MenuItem>

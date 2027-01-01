@@ -213,6 +213,17 @@
   - Optional OIDC single sign-on with real ID token signature verification.
   - Personal access tokens for the REST API and for Claude, scoped to the
     owner's projects, each read-only or read and write.
+  - **Deactivate** someone who has left, in **System Settings > Users**: they're
+    signed out, their access tokens stop working for good, and they can't be
+    given new work. Their issues, comments and history stay. If they run any
+    projects, you choose who takes those over. Reactivating lets them sign in
+    again, with new tokens.
+- 🗄️ **Archive finished projects** (Project Settings > Details): an archived
+  project is read-only and leaves the sidebar, Home and search. Find it under
+  **Archived** on the Projects page, by exact issue key, or with a TQL query
+  that names it (`project = APOLLO`). Its administrators can restore it.
+- 💾 **Backups** of the database and every uploaded file, made from System
+  Settings or automatically every day. See [Backups](#-backups).
 - 🤖 **Claude access (MCP)**: connect Claude to Tamam and ask it to assign
   issues to people, create and update them, comment, or find them. See
   [Connecting Claude](#-connecting-claude-mcp).
@@ -221,7 +232,7 @@
   Members and roles are tables edited in place. A section with unsaved changes
   shows a bar to save or discard them. `?section=` in the address opens a
   section directly. **System Settings** has the same layout: Users, Single
-  sign-on and About this install.
+  sign-on, Backups and About this install.
 
 ---
 
@@ -273,7 +284,7 @@ npm start
 | --- | --- | --- |
 | `DATABASE_URL` | `file:./dev.db` | Prisma SQLite connection string. |
 | `AUTH_SECRET` | generated | Signs session cookies; 32+ characters. Generate with `openssl rand -hex 32`. When unset, a random secret is written to `<data dir>/.session-secret` on first use, so sessions survive restarts but not a new volume. |
-| `TAMAM_DATA_DIR` | `./data` | Where avatars, issue attachments, and the generated session secret live. |
+| `TAMAM_DATA_DIR` | `./data` | Where avatars, issue attachments, backups, and the generated session secret live. |
 | `TAMAM_ALLOW_PRIVATE_WEBHOOKS` | `0` | Set to `1` to let webhooks target loopback, link-local and private addresses. Off by default so a webhook cannot be pointed at internal services. The bundled `/api/mock-webhook-receiver` (development only; production builds answer 404) is on localhost, so trying it out needs this set. |
 | `TAMAM_TRUST_PROXY` | `0` | Set to `1` only when a reverse proxy in front of Tamam terminates HTTPS and forwards `X-Forwarded-Proto: https`. This marks the session cookie `Secure`, which browsers require for HTTPS but silently reject on plain HTTP from anywhere but `localhost`. Leave unset for a direct `http://` deployment (e.g. `docker run -p 3000:3000` with no proxy) — enabling it there breaks sign-in. It also makes Tamam trust `X-Forwarded-For`, which turns on per-client-address limits for failed sign-ins and API tokens; the per-account sign-in limit applies either way. |
 | `TAMAM_SEED_PASSWORD` | `tamam-demo` | Password given to the demo accounts by `db:seed`. |
@@ -318,6 +329,49 @@ docker run -d -p 3000:3000 -v tamam_data:/app/data --name tamam <DOCKERHUB_USERN
 ```bash
 docker run -d -p 3000:3000 -v tamam_data:/app/data --name tamam ghcr.io/theaob/tamam:latest
 ```
+
+---
+
+## 💾 Backups
+
+Instance administrators make, download and delete backups in **System Settings >
+Backups**. **Back up every day** is off until you turn it on; it keeps the last
+7, 14 or 30 automatic backups. Backups made by hand stay until you delete them.
+If an automatic backup fails, administrators get a notification and Tamam tries
+again every hour.
+
+A backup is one `.tar.gz` with the database, attachments and profile pictures,
+saved in `<data dir>/backups`. Tamam keeps running while it's made.
+
+- **Keep copies somewhere else.** That folder is on the same disk as the data.
+- **Keep them private.** They hold everything, password hashes and webhook
+  secrets included.
+- The session secret isn't in them. Restoring onto a new machine signs everyone
+  out, unless you set the same `AUTH_SECRET`.
+
+To restore one, stop Tamam, run the script, and start it again:
+
+```bash
+docker compose stop
+docker compose run --rm --entrypoint node tamam scripts/restore-backup.cjs --list
+docker compose run --rm --entrypoint node tamam scripts/restore-backup.cjs <name>
+docker compose start
+```
+
+With `docker run`, use the same volume and image:
+
+```bash
+docker stop tamam
+docker run --rm -v tamam_data:/app/data --entrypoint node ghcr.io/theaob/tamam:latest \
+  scripts/restore-backup.cjs <name>
+docker start tamam
+```
+
+Without Docker, it's `npm run restore-backup -- <name>`. The name can also be a
+path to a backup kept elsewhere; in Docker, copy the file into the volume's
+`backups` folder first. What was there before is moved to
+`before-restore-<time>` in the data folder, which you can delete once you're
+happy with the result. Restore into the same version of Tamam or a newer one.
 
 ---
 
@@ -590,7 +644,8 @@ a view, adding a chip, running TQL and saving a view), the reports (each tab,
 and a chart as a table), the roadmap, releases (creating a version, its issues
 and its menu), every project and system settings section, including the
 unsaved-changes bar, the status colour swatches and the dialogs they open
-(including adding a member, after a second person signs up), the create-issue,
+(including adding a member, after a second person signs up), making and
+downloading a backup, deactivating an account, archiving a project, the create-issue,
 password, access-token, keyboard-shortcut and permissions dialogs, and a public
 project seen by someone who isn't signed in. Every page must have exactly one
 `h1`, dialogs opened with reduced motion must not animate, and every check runs

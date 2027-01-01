@@ -21,7 +21,7 @@ export default async function HomePage() {
 
   return (
     <ShellPage projects={projects as any} users={users as any}>
-      <HomeView data={data} projects={projectStats as any} />
+      <HomeView data={data} projects={projectStats.filter((p) => !p.archivedAt) as any} />
     </ShellPage>
   );
 }

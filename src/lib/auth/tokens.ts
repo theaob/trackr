@@ -57,7 +57,7 @@ export async function validatePersonalAccessToken(
         expiresAt: true,
         lastUsedAt: true,
         revokedAt: true,
-        user: { select: PUBLIC_USER_SELECT },
+        user: { select: { ...PUBLIC_USER_SELECT, deactivatedAt: true } },
       },
     });
 
@@ -70,6 +70,10 @@ export async function validatePersonalAccessToken(
     if (tokenRecord.expiresAt && new Date() > tokenRecord.expiresAt) {
       return { valid: false, error: "Token has expired" };
     }
+    const { deactivatedAt, ...user } = tokenRecord.user;
+    if (deactivatedAt) {
+      return { valid: false, error: "This account has been deactivated" };
+    }
 
     // Recorded opportunistically; a failure here must not fail the request.
     prisma.personalAccessToken
@@ -81,7 +85,7 @@ export async function validatePersonalAccessToken(
 
     return {
       valid: true,
-      user: tokenRecord.user,
+      user,
       token: {
         id: tokenRecord.id,
         name: tokenRecord.name,

@@ -6,6 +6,7 @@ import { triggerWebhooks } from "@/lib/webhookEvents";
 import {
   projectIdForIssue,
   projectIdForWorklog,
+  requireOpenProject,
   requireProjectPermission,
   toActionError,
   canModerateProject,
@@ -92,7 +93,7 @@ export async function logWork(
 export async function deleteWorklog(worklogId: string) {
   try {
     const projectId = await projectIdForWorklog(worklogId);
-    const auth = await requireProjectPermission(projectId, "VIEW_PROJECT");
+    const auth = await requireOpenProject(projectId);
     const { user } = auth;
 
     const worklog = await prisma.worklog.findUnique({

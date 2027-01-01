@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.project.findUnique.mockResolvedValue({ leadId: "u1", allowAnonymousViewers: false });
   // Members and the lead of a private project; everyone for a public one.
-  db.user.findMany.mockImplementation(async ({ where }: { where?: unknown }) => (where ? [ada, grace] : [ada, grace, linus]));
+  db.user.findMany.mockImplementation(async ({ where }: { where: { OR?: unknown } }) => (where.OR ? [ada, grace] : [ada, grace, linus]));
 });
 
 describe("mention notifications", () => {
@@ -44,7 +44,7 @@ describe("mention notifications", () => {
       ],
     });
     // Linus isn't on the project, so the private project's candidates leave him out.
-    expect(db.user.findMany.mock.calls[0][0].where).toBeTruthy();
+    expect(db.user.findMany.mock.calls[0][0].where.OR).toBeTruthy();
   });
 
   it("reaches anyone signed up when the project is public", async () => {

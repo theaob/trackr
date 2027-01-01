@@ -20,6 +20,7 @@ export async function ensureProjectMembersSeeded(projectId: string) {
         select: { id: true, leadId: true },
       }),
       prisma.user.findMany({
+        where: { deactivatedAt: null },
         select: { id: true, role: true },
         orderBy: { createdAt: "asc" },
       }),

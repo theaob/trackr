@@ -3,7 +3,7 @@ import { z } from "zod";
 import packageJson from "../../../package.json";
 import prisma from "@/lib/db";
 import type { SessionUser } from "@/lib/auth/publicUser";
-import { accessibleProjectIds, isProjectTeamMember } from "@/lib/auth/guards";
+import { isProjectTeamMember, listedProjectIds } from "@/lib/auth/guards";
 import { getIssueByKeyOrId, getOlderIssueHistory, getPaginatedIssues } from "@/lib/actions/issues";
 import {
   getInboxNotifications,
@@ -60,12 +60,12 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
     "list_projects",
     {
       title: "List projects",
-      description: "The projects you can see, with the key other tools take.",
+      description: "The projects you can see, with the key other tools take. Archived ones, which are read-only, are left out.",
       annotations: READ_ONLY,
     },
     guarded(async () => {
       const projects = await prisma.project.findMany({
-        where: { id: { in: await accessibleProjectIds(user.id) } },
+        where: { id: { in: await listedProjectIds(user.id) } },
         select: { key: true, name: true, description: true, lead: { select: { name: true } } },
         orderBy: { name: "asc" },
       });
@@ -114,6 +114,7 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
         name: project.name,
         description: project.description,
         boardType: project.boardType,
+        archived: project.archivedAt ? "Read-only: nothing in an archived project can change." : undefined,
         people: onTeam
           ? people.map((p) => ({ ...p, isLead: p.id === project.leadId, ...loadOf(p.id) }))
           : "Only shown to the project's team.",

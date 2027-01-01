@@ -59,9 +59,10 @@ export async function findMentionedUsers(
   if (!project) return [];
 
   const candidates: MentionCandidate[] = project.allowAnonymousViewers
-    ? await prisma.user.findMany({ select: { id: true, name: true } })
+    ? await prisma.user.findMany({ where: { deactivatedAt: null }, select: { id: true, name: true } })
     : await prisma.user.findMany({
         where: {
+          deactivatedAt: null,
           OR: [{ projectMembers: { some: { projectId } } }, ...(project.leadId ? [{ id: project.leadId }] : [])],
         },
         select: { id: true, name: true },

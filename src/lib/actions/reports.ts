@@ -368,7 +368,7 @@ export async function getProjectDistribution(
         },
       }),
       prisma.user.findMany({
-        where: { projectMembers: { some: { projectId } } },
+        where: { deactivatedAt: null, projectMembers: { some: { projectId } } },
         select: { id: true, name: true, avatarUrl: true },
       }),
     ]);

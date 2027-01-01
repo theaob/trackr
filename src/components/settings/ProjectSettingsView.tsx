@@ -38,6 +38,8 @@ import ProjectAccessTab from "./ProjectAccessTab";
 import WorkflowSettingsTab from "./WorkflowSettingsTab";
 import UserAvatar from "@/components/common/UserAvatar";
 import SaveBar from "./SaveBar";
+import { ArchiveProject } from "@/components/projects/ProjectArchive";
+import { activeUsers } from "@/lib/people";
 import { Field, Input, Textarea } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -370,7 +372,7 @@ export default function ProjectSettingsView({
           </nav>
 
           <div className="min-w-0 max-w-4xl">
-      {permissions.isViewer && (
+      {permissions.isViewer && !permissions.isArchived && (
         <p className="mb-5 flex items-start gap-2 rounded-card border border-subtle bg-warning-soft px-3 py-2.5 text-xs text-ink">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           You can look at these settings but not change them. Ask a project administrator.
@@ -439,6 +441,7 @@ export default function ProjectSettingsView({
           <SaveBar dirty={generalDirty} saving={isSaving} form="settings-general" onDiscard={discard} />
         </form>
       )}
+      {section === "general" && permissions.canManageProject && <ArchiveProject project={project} />}
 
       {section === "visibility" && (
         <form id="settings-visibility" onSubmit={(e) => save(e, "visibility")} className="space-y-6">
@@ -575,17 +578,19 @@ export default function ProjectSettingsView({
                           )}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <Tooltip content="Delete custom field">
-                            <button
-                              type="button"
-                              disabled={deletingFieldId === f.id}
-                              onClick={() => handleDeleteField(f.id, f.name)}
-                              className="text-muted hover:text-danger p-1 rounded hover:bg-danger/10 transition-colors disabled:opacity-50"
-                              aria-label="Delete custom field"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </Tooltip>
+                          {permissions.canManageProject && (
+                            <Tooltip content="Delete custom field">
+                              <button
+                                type="button"
+                                disabled={deletingFieldId === f.id}
+                                onClick={() => handleDeleteField(f.id, f.name)}
+                                className="text-muted hover:text-danger p-1 rounded hover:bg-danger/10 transition-colors disabled:opacity-50"
+                                aria-label="Delete custom field"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </Tooltip>
+                          )}
                         </td>
                       </tr>
                     );
@@ -807,6 +812,7 @@ export default function ProjectSettingsView({
                         <td className="px-4 py-3">
                           <button
                             type="button"
+                            disabled={!permissions.canManageProject}
                             onClick={() => handleToggleWebhook(wh.id, wh.enabled)}
                             className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
                               wh.enabled
@@ -832,6 +838,7 @@ export default function ProjectSettingsView({
                               </span>
                             )}
 
+                            {permissions.canManageProject && (
                             <Tooltip content="Send test ping">
                               <button
                                 type="button"
@@ -847,6 +854,7 @@ export default function ProjectSettingsView({
                                 <span>Test Ping</span>
                               </button>
                             </Tooltip>
+                            )}
 
                             <Tooltip content="View delivery history">
                               <button
@@ -859,6 +867,7 @@ export default function ProjectSettingsView({
                               </button>
                             </Tooltip>
 
+                            {permissions.canManageProject && (
                             <Tooltip content="Delete webhook">
                               <button
                                 type="button"
@@ -869,6 +878,7 @@ export default function ProjectSettingsView({
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </Tooltip>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -927,7 +937,7 @@ export default function ProjectSettingsView({
       {/* Component Creation Modal */}
       <CreateComponentModal
         projectId={project.id}
-        members={members.map((m) => m.user)}
+        members={activeUsers(members.map((m) => m.user))}
         isOpen={isCreateComponentOpen}
         onClose={() => setIsCreateComponentOpen(false)}
         onCreated={handleComponentCreated}

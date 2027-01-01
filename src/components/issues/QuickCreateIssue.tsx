@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { activeUsers } from "@/lib/people";
 import { ChevronDown, FileText, ShieldAlert } from "lucide-react";
 import type { CustomField, Issue, IssueType, PriorityLevel, Project, Sprint, User, Version, WorkflowStatus } from "@/types";
 import { createIssue } from "@/lib/actions/issues";
@@ -249,7 +250,7 @@ export default function QuickCreateIssue({
   }));
   const assigneeOptions: SelectOption[] = [
     { value: NONE, label: "Unassigned" },
-    ...users.map((u) => ({
+    ...activeUsers(users).map((u) => ({
       value: u.id,
       label: u.id === currentUser?.id ? `${u.name} (you)` : u.name,
       keywords: u.email,

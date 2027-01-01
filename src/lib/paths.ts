@@ -11,6 +11,10 @@ export function dataDir(): string {
   return path.join(process.cwd(), "data");
 }
 
+export function backupDir(): string {
+  return path.join(dataDir(), "backups");
+}
+
 export function avatarDir(): string {
   return path.join(dataDir(), "avatars");
 }

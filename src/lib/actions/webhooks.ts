@@ -20,21 +20,21 @@ import { checkTql } from "@/lib/tql/unsupported";
  * webhooks (no project) receive events from every project, so they are
  * restricted to instance administrators.
  */
-async function requireWebhookAdmin(projectId: string | null | undefined) {
+async function requireWebhookAdmin(projectId: string | null | undefined, options: { evenIfArchived?: boolean } = {}) {
   if (projectId) {
-    await requireProjectPermission(projectId, "PROJECT_ADMIN");
+    await requireProjectPermission(projectId, "PROJECT_ADMIN", options);
     return;
   }
   await requireInstanceAdmin();
 }
 
-async function requireWebhookAdminById(webhookId: string) {
+async function requireWebhookAdminById(webhookId: string, options: { evenIfArchived?: boolean } = {}) {
   const webhook = await prisma.webhook.findUnique({
     where: { id: webhookId },
     select: { projectId: true },
   });
   if (!webhook) throw new AuthError("Webhook not found.", 404);
-  await requireWebhookAdmin(webhook.projectId);
+  await requireWebhookAdmin(webhook.projectId, options);
   return webhook;
 }
 
@@ -52,7 +52,7 @@ function toClientWebhook(webhook: {
  */
 export async function getProjectWebhooks(projectId?: string): Promise<Webhook[]> {
   try {
-    await requireWebhookAdmin(projectId);
+    await requireWebhookAdmin(projectId, { evenIfArchived: true });
 
     // A global webhook's URL is often a secret in itself (a Slack incoming
     // webhook, for one), so a project admin sees only their project's hooks.
@@ -193,7 +193,7 @@ export async function deleteWebhook(id: string) {
  */
 export async function getWebhookDeliveries(webhookId: string): Promise<WebhookDelivery[]> {
   try {
-    await requireWebhookAdminById(webhookId);
+    await requireWebhookAdminById(webhookId, { evenIfArchived: true });
 
     const deliveries = await prisma.webhookDelivery.findMany({
       where: { webhookId },

@@ -6,6 +6,7 @@ import { triggerWebhooks } from "@/lib/webhookEvents";
 import {
   projectIdForAttachment,
   projectIdForIssue,
+  requireOpenProject,
   requireProjectPermission,
   toActionError,
   canModerateProject,
@@ -91,7 +92,7 @@ export async function uploadAttachment(issueId: string, formData: FormData) {
 export async function deleteAttachment(attachmentId: string) {
   try {
     const projectId = await projectIdForAttachment(attachmentId);
-    const auth = await requireProjectPermission(projectId, "VIEW_PROJECT");
+    const auth = await requireOpenProject(projectId);
     const { user } = auth;
 
     const attachment = await prisma.attachment.findUnique({

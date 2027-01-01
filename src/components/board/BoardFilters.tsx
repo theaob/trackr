@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { personLabel } from "@/lib/people";
 import Link from "next/link";
 import { ChevronDown, Layers, Plus, X } from "lucide-react";
 import type { IssueType, PriorityLevel, User } from "@/types";
@@ -134,7 +135,7 @@ export default function BoardFilters({ users, filters, onChange, groupBy, onSele
             >
               <span className="flex items-center gap-2">
                 <UserAvatar user={u} size="xs" />
-                {u.name}
+                {personLabel(u)}
               </span>
             </MenuCheckboxItem>
           ))}

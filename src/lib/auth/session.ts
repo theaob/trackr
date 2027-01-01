@@ -127,11 +127,11 @@ const getSessionUser = cache(async (): Promise<SessionUser | null> => {
       where: { id: token.userId },
       // isInstanceAdmin is read for the session only, not added to
       // PUBLIC_USER_SELECT: user lists shouldn't advertise who the admins are.
-      select: { ...PUBLIC_USER_SELECT, isInstanceAdmin: true, sessionVersion: true },
+      select: { ...PUBLIC_USER_SELECT, isInstanceAdmin: true, sessionVersion: true, deactivatedAt: true },
     });
     // A cookie from before the last password change or "sign out everywhere".
-    if (!user || user.sessionVersion !== token.sessionVersion) return null;
-    const { sessionVersion: _version, ...sessionUser } = user;
+    if (!user || user.deactivatedAt || user.sessionVersion !== token.sessionVersion) return null;
+    const { sessionVersion: _version, deactivatedAt: _deactivatedAt, ...sessionUser } = user;
     return sessionUser;
   } catch (error) {
     console.error("Failed to resolve session user:", error);

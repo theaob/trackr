@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useImperativeHandle, forwardRef } from "react";
+import { activeUsers } from "@/lib/people";
 import { User } from "@/types";
 import UserAvatar from "@/components/common/UserAvatar";
 import { AtSign, Loader2 } from "lucide-react";
@@ -59,7 +60,7 @@ const MentionInput = forwardRef<HTMLTextAreaElement | HTMLInputElement, MentionI
   const filteredUsers = React.useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
-    return users.filter(
+    return activeUsers(users).filter(
       (u) =>
         u.name.toLowerCase().includes(q) ||
         (u.email ?? "").toLowerCase().includes(q) ||

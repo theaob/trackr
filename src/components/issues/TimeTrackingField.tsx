@@ -366,7 +366,7 @@ export default function TimeTrackingField({
                   {formatDistanceToNow(new Date(w.createdAt), { addSuffix: true })}
                 </span>
               </div>
-              {(isAdmin || w.authorId === currentUserId) && (
+              {(isAdmin || (canLogWork && w.authorId === currentUserId)) && (
                 <Tooltip content="Delete">
                   <button
                     type="button"

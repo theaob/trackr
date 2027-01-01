@@ -601,7 +601,7 @@ export default function IssueView({
                 issueId={issue.id}
                 attachments={issue.attachments}
                 canUpload={permissions.canAddComment}
-                canDelete={(a) => permissions.canModerate || a.uploadedById === currentUser?.id}
+                canDelete={(a) => permissions.canModerate || (!permissions.isArchived && a.uploadedById === currentUser?.id)}
                 onAttachmentAdded={sections.onAttachmentAdded}
                 onAttachmentRemoved={sections.onAttachmentRemoved}
               />

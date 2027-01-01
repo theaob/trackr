@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { personLabel } from "@/lib/people";
 import Link from "next/link";
 import { format } from "date-fns";
 import type { IssueStatus, IssueType, PriorityLevel } from "@/types";
@@ -93,7 +94,8 @@ export default function IssueProperties({ data, openPicker, onOpenPickerChange }
     ),
   }));
 
-  const people = [...users];
+  // Whoever has it now stays listed, even if they've left the project or their account is deactivated.
+  const people: typeof users = users.filter((u) => !u.deactivatedAt || u.id === issue.assigneeId);
   if (issue.assignee && !people.some((u) => u.id === issue.assignee!.id)) people.push(issue.assignee);
   const assigneeOptions: SelectOption[] = [
     {
@@ -101,7 +103,7 @@ export default function IssueProperties({ data, openPicker, onOpenPickerChange }
       label: "Unassigned",
       icon: <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border border-dashed border-strong" />,
     },
-    ...people.map((u) => ({ value: u.id, label: u.name, keywords: u.email, icon: <UserAvatar user={u} size="xs" /> })),
+    ...people.map((u) => ({ value: u.id, label: personLabel(u), keywords: u.email, icon: <UserAvatar user={u} size="xs" /> })),
   ];
 
   const priorityOptions: SelectOption[] = PRIORITIES.map((p) => ({

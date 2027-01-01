@@ -58,7 +58,7 @@ export default function IssueActivity({ data }: { data: IssueData }) {
   const renderEntry = (entry: ActivityEntry) => {
     if (entry.kind === "comment") {
       const comment = entry.comment;
-      const canRemove = permissions.canModerate || comment.authorId === currentUser?.id;
+      const canRemove = permissions.canModerate || (!permissions.isArchived && comment.authorId === currentUser?.id);
       return (
         <li key={`c-${entry.id}`} className="group flex gap-3 py-2">
           <UserAvatar user={comment.author} size="md" />

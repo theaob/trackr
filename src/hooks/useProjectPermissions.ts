@@ -33,9 +33,37 @@ export function useProjectPermissions(
     const canManageProject = isAdmin || hasPermission(role, "PROJECT_ADMIN", allCustomRoles);
     const roleConfig = getRoleBadgeConfig(role, allCustomRoles);
 
+    // Archived: everything is readable and nothing can change, whatever the
+    // role. Mirrors checkProjectPermission on the server.
+    if (project?.archivedAt) {
+      return {
+        role,
+        roleConfig,
+        isArchived: true,
+        canRestore: canManageProject,
+        isLead,
+        isAdmin: false,
+        isMember,
+        isViewer,
+        canViewProject,
+        canManageProject: false,
+        canModerate: false,
+        canManageAccess: false,
+        canManageSprints: false,
+        canManageVersions: false,
+        canCreateIssue: false,
+        canEditIssue: false,
+        canDeleteIssue: false,
+        canMoveIssue: false,
+        canAddComment: false,
+      };
+    }
+
     return {
       role,
       roleConfig,
+      isArchived: false,
+      canRestore: false,
       isLead,
       isAdmin,
       isMember,
@@ -54,7 +82,7 @@ export function useProjectPermissions(
       canMoveIssue: isAdmin || hasPermission(role, "MOVE_ISSUE", allCustomRoles),
       canAddComment: isAdmin || hasPermission(role, "ADD_COMMENT", allCustomRoles),
     };
-  }, [role, project?.leadId, currentUser?.id, allCustomRoles]);
+  }, [role, project?.leadId, project?.archivedAt, currentUser?.id, allCustomRoles]);
 
   return permissions;
 }

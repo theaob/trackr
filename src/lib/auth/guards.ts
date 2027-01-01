@@ -19,6 +19,7 @@ export class AuthError extends Error {
 }
 
 const NOT_SIGNED_IN = "You must be signed in to perform this action.";
+const ARCHIVED = "This project is archived, so nothing in it can change. A project administrator can restore it.";
 const NO_ACCESS = "You do not have access to this project.";
 
 /**
@@ -99,12 +100,13 @@ export interface AuthenticatedProjectAuth extends ProjectAuth {
 export async function checkProjectPermission(
   userId: string | null,
   projectId: string,
-  permission: ProjectPermission
-): Promise<{ allowed: boolean; role: ProjectRole | null }> {
+  permission: ProjectPermission,
+  options: { evenIfArchived?: boolean } = {}
+): Promise<{ allowed: boolean; role: ProjectRole | null; archived?: boolean }> {
   const [project, member] = await Promise.all([
     prisma.project.findUnique({
       where: { id: projectId },
-      select: { leadId: true, allowAnonymousViewers: true },
+      select: { leadId: true, allowAnonymousViewers: true, archivedAt: true },
     }),
     userId
       ? prisma.projectMember.findUnique({
@@ -115,12 +117,15 @@ export async function checkProjectPermission(
   ]);
 
   if (!project) return { allowed: false, role: null };
-  if (userId && project.leadId === userId) {
-    return { allowed: true, role: "ADMIN" };
-  }
 
-  const role = (member?.role as ProjectRole) || (project.allowAnonymousViewers ? "VIEWER" : null);
+  const isLead = !!userId && project.leadId === userId;
+  const role = isLead ? "ADMIN" : (member?.role as ProjectRole) || (project.allowAnonymousViewers ? "VIEWER" : null);
   if (!role) return { allowed: false, role: null };
+  // An archived project can be read, and nothing else, whatever the role.
+  if (project.archivedAt && permission !== "VIEW_PROJECT" && !options.evenIfArchived) {
+    return { allowed: false, role, archived: true };
+  }
+  if (isLead) return { allowed: true, role };
 
   if (role in ROLE_PERMISSIONS) {
     const allowed = (ROLE_PERMISSIONS[role as BuiltInRole] || []).includes(permission);
@@ -171,17 +176,36 @@ export async function canModerateProject(auth: AuthenticatedProjectAuth): Promis
  */
 export async function requireProjectPermission(
   projectId: string,
-  permission: ProjectPermission
+  permission: ProjectPermission,
+  options: { evenIfArchived?: boolean } = {}
 ): Promise<AuthenticatedProjectAuth> {
   const user = await requireUser();
-  const { allowed, role } = await checkProjectPermission(user.id, projectId, permission);
+  const { allowed, role, archived } = await checkProjectPermission(user.id, projectId, permission, options);
 
   if (!role) throw new AuthError(NO_ACCESS);
+  if (archived) throw new AuthError(ARCHIVED, 409);
   if (!allowed) {
     throw new AuthError("Your project role does not allow this action.");
   }
 
   return { user, role, projectId };
+}
+
+/**
+ * Require a signed-in caller who can read the project, which must not be
+ * archived. For changes that depend on whose thing it is rather than on a
+ * permission, such as deleting your own comment.
+ */
+export async function requireOpenProject(projectId: string): Promise<AuthenticatedProjectAuth> {
+  const auth = await requireProjectPermission(projectId, "VIEW_PROJECT");
+  await assertNotArchived(projectId);
+  return auth;
+}
+
+/** Refuse a change that would reach into an archived project. */
+export async function assertNotArchived(projectId: string): Promise<void> {
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { archivedAt: true } });
+  if (project?.archivedAt) throw new AuthError(ARCHIVED, 409);
 }
 
 /**
@@ -257,9 +281,9 @@ export async function requireInstanceAdmin(): Promise<SessionUser> {
 
   const row = await prisma.user.findUnique({
     where: { id: user.id },
-    select: { isInstanceAdmin: true },
+    select: { isInstanceAdmin: true, deactivatedAt: true },
   });
-  if (!row?.isInstanceAdmin) {
+  if (!row?.isInstanceAdmin || row.deactivatedAt) {
     throw new AuthError("Only an instance administrator can change instance settings.");
   }
   return user;
@@ -317,6 +341,25 @@ export async function accessibleProjectIds(userId: string | null): Promise<strin
       ...published.map((p) => p.id),
     ])
   );
+}
+
+/**
+ * The projects for lists and searches that span projects: the ones the caller
+ * may read, without the archived ones. An archived project is still searched
+ * when `tql` names it, or one of its issues.
+ */
+export async function listedProjectIds(userId: string | null, tql?: string): Promise<string[]> {
+  const projects = await prisma.project.findMany({
+    where: { id: { in: await accessibleProjectIds(userId) } },
+    select: { id: true, key: true, archivedAt: true },
+  });
+  return projects.filter((p) => !p.archivedAt || (!!tql && namesProject(tql, p.key))).map((p) => p.id);
+}
+
+/** Whether a query asks for a project by its key: `project = KEY`, `project IN (A, KEY)` or `key = KEY-1`. */
+function namesProject(tql: string, key: string): boolean {
+  // Keys are letters and digits only, so they need no escaping.
+  return new RegExp(`\\bproject\\s*=\\s*["']?${key}\\b|\\bproject\\s+in\\s*\\([^()]*\\b${key}\\b|\\b${key}-\\d+\\b`, "i").test(tql);
 }
 
 // --- Resolvers: map a child record to the project that governs it -----------

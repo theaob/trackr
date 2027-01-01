@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { personLabel } from "@/lib/people";
 import { ChevronDown, Code2, Plus, Search, X } from "lucide-react";
 import type { User } from "@/types";
 import UserAvatar from "@/components/common/UserAvatar";
@@ -53,7 +54,7 @@ function optionsFor(field: ChipField, o: FilterOptions): Option[] {
   const people = (withNone: boolean): Option[] => [
     ...(o.signedIn ? [{ value: ME, label: "Me" }] : []),
     ...(withNone ? [{ value: NONE, label: "Unassigned", icon: <span aria-hidden="true" className="h-4 w-4 rounded-full border border-dashed border-strong" /> }] : []),
-    ...o.users.map((u) => ({ value: u.id, label: u.name, icon: <UserAvatar user={u} size="xs" /> })),
+    ...o.users.map((u) => ({ value: u.id, label: personLabel(u), icon: <UserAvatar user={u} size="xs" /> })),
   ];
   switch (field) {
     case "type":

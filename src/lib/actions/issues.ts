@@ -12,6 +12,7 @@ import { deleteIssueAttachmentDir } from "@/lib/attachmentStorage";
 import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
 import {
   accessibleProjectIds,
+  listedProjectIds,
   AuthError,
   projectIdForIssue,
   teamProjectIds,
@@ -389,7 +390,7 @@ export async function getPaginatedIssues(params: PaginatedIssuesParams) {
       await requireProjectAccess(params.projectId);
       accessibleIds.push(params.projectId);
     } else {
-      const ids = await accessibleProjectIds(user?.id ?? null);
+      const ids = await listedProjectIds(user?.id ?? null, params.tql);
       if (ids.length === 0) return empty;
       accessibleIds.push(...ids);
     }
@@ -815,16 +816,18 @@ async function validateIssueRelations(
   }
 
   if (links.assigneeId) {
-    const [membership, project] = await Promise.all([
+    const [membership, project, person] = await Promise.all([
       prisma.projectMember.findUnique({
         where: { projectId_userId: { projectId, userId: links.assigneeId } },
         select: { userId: true },
       }),
       prisma.project.findUnique({ where: { id: projectId }, select: { leadId: true } }),
+      prisma.user.findUnique({ where: { id: links.assigneeId }, select: { deactivatedAt: true } }),
     ]);
     if (!membership && project?.leadId !== links.assigneeId) {
       return { error: "Assignee is not a member of this project" };
     }
+    if (person?.deactivatedAt) return { error: "That person's account is deactivated, so they can't be given work" };
   }
 
   return {};

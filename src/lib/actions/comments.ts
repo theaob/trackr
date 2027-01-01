@@ -7,6 +7,7 @@ import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
 import {
   projectIdForComment,
   projectIdForIssue,
+  requireOpenProject,
   requireProjectPermission,
   toActionError,
   canModerateProject,
@@ -105,7 +106,7 @@ export async function addComment(
 export async function updateComment(commentId: string, content: string) {
   try {
     const projectId = await projectIdForComment(commentId);
-    const auth = await requireProjectPermission(projectId, "VIEW_PROJECT");
+    const auth = await requireOpenProject(projectId);
     const { user } = auth;
 
     if (!content.trim()) return { success: false, error: "Comment cannot be empty" };
@@ -177,7 +178,7 @@ export async function updateComment(commentId: string, content: string) {
 export async function deleteComment(commentId: string) {
   try {
     const projectId = await projectIdForComment(commentId);
-    const auth = await requireProjectPermission(projectId, "VIEW_PROJECT");
+    const auth = await requireOpenProject(projectId);
     const { user } = auth;
 
     const comment = await prisma.comment.findUnique({
