@@ -470,6 +470,10 @@ export async function updateSprint(
       return { success: false, error: "Sprint name cannot be empty" };
     }
 
+    if (sprint.status === "ACTIVE" && (data.startDate === null || data.endDate === null)) {
+      return { success: false, error: "An active sprint must have both a start date and an end date." };
+    }
+
     const newStart = data.startDate !== undefined ? data.startDate : sprint.startDate;
     const newEnd = data.endDate !== undefined ? data.endDate : sprint.endDate;
 

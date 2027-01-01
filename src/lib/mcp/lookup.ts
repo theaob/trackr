@@ -50,6 +50,7 @@ export async function findIssue(user: SessionUser, key: string) {
       key: true,
       title: true,
       status: true,
+      priority: true,
       projectId: true,
       assigneeId: true,
       assignee: { select: { name: true } },
@@ -122,10 +123,17 @@ export function matchNamed<T extends { id: string; name: string }>(items: T[], v
 
 export type CustomFieldInput = string | number | boolean | string[];
 
-/** Custom field values by field name, as the stored text by field id. */
+/** The project's components with these names. */
+export async function componentsNamed(projectId: string, names: string[]) {
+  if (names.length === 0) return [];
+  const components = await prisma.component.findMany({ where: { projectId }, select: { id: true, name: true } });
+  return names.map((name) => matchNamed(components, name, "component"));
+}
+
+/** Custom field values by field name, as the stored text by field id. null is a field to clear. */
 export async function customFieldValuesByName(
   projectId: string,
-  given: Record<string, CustomFieldInput>
+  given: Record<string, CustomFieldInput | null>
 ): Promise<Record<string, string>> {
   const names = Object.keys(given);
   if (names.length === 0) return {};
@@ -138,6 +146,10 @@ export async function customFieldValuesByName(
         throw new ToolError(`No custom field "${name}". Fields: ${fields.map((f) => f.name).join(", ") || "none"}.`);
       }
       const value = given[name];
+      if (value === null || (Array.isArray(value) ? value.length === 0 : String(value).trim() === "")) {
+        if (field.required) throw new ToolError(`"${field.name}" is required in this project.`);
+        return [field.id, ""];
+      }
       const wrong = (expected: string) => new ToolError(`"${field.name}" takes ${expected}.`);
 
       if (field.type === "MULTI_SELECT" || field.type === "SELECT") {

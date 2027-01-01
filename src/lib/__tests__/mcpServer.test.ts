@@ -147,7 +147,18 @@ describe("MCP access", () => {
   it("gives a token no write tools unless it was made with write access", async () => {
     const client = await connect(await tokenFor("ada"));
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names.sort()).toEqual(["get_issue", "get_project", "list_projects", "search_issues"]);
+    expect(names.sort()).toEqual([
+      "get_inbox",
+      "get_issue",
+      "get_issue_history",
+      "get_project",
+      "get_report",
+      "get_sprint",
+      "get_version",
+      "list_projects",
+      "list_versions",
+      "search_issues",
+    ]);
     expect(client.getInstructions()).toContain("read-only");
 
     const res = await call(client, "assign_issues", { issues: ["APOLLO-2"], assignee: "me" });
@@ -275,6 +286,13 @@ describe("MCP assigning", () => {
       ["create_version", { project: "APOLLO", name: "9.0" }],
       ["update_version", { project: "APOLLO", version: "9.0", name: "9.1" }],
       ["release_version", { project: "APOLLO", version: "9.0" }],
+      ["update_issues", { issues: ["APOLLO-2"], priority: "HIGH" }],
+      ["link_issues", { issue: "APOLLO-1", type: "blocks", other: "APOLLO-2" }],
+      ["log_work", { issue: "APOLLO-2", time: "1h" }],
+      ["create_sprint", { project: "APOLLO", name: "Mine" }],
+      ["update_sprint", { project: "APOLLO", sprint: "active", goal: "Mine" }],
+      ["start_sprint", { project: "APOLLO", sprint: "active" }],
+      ["complete_sprint", { project: "APOLLO", move_unfinished_to: "backlog" }],
     ] as const) {
       const res = await call(client, tool, args);
       expect(res.isError, tool).toBe(true);
@@ -445,5 +463,260 @@ describe("MCP versions", () => {
 
     expect((await release({ version: "1.1", unfinished: "remove" })).data.status).toBe("RELEASED");
     expect(await versionOf("APOLLO-1")).toBeNull();
+  });
+});
+
+describe("MCP issue details", () => {
+  it("sets labels, components, estimates and custom fields, and reads them back", async () => {
+    await prisma.component.create({ data: { name: "Backend API", projectId: ids.apollo } });
+    await prisma.label.create({ data: { name: "urgent", projectId: ids.apollo } });
+    const field = await prisma.customField.create({
+      data: { name: "Regions", type: "MULTI_SELECT", options: JSON.stringify(["EU", "US"]), projectId: ids.apollo },
+    });
+    const client = await connect(await tokenFor("ada", true));
+    const made = await call(client, "create_issue", {
+      project: "APOLLO",
+      title: "Detailed",
+      labels: ["Urgent", "new-one"],
+      components: ["backend api"],
+      estimate: "1d",
+    });
+    const key = made.data.key;
+    await call(client, "update_issue", { issue: key, custom_fields: { regions: ["eu", "US"] } });
+    expect((await call(client, "get_issue", { issue: key })).data).toMatchObject({
+      labels: ["new-one", "urgent"],
+      components: ["Backend API"],
+      estimate: "1d",
+      remainingEstimate: "1d",
+      customFields: { Regions: ["EU", "US"] },
+      watching: expect.any(Boolean),
+    });
+    expect((await call(client, "get_project", { project: "APOLLO" })).data).toMatchObject({
+      components: [{ name: "Backend API", lead: null }],
+      labels: ["new-one", "urgent"],
+    });
+
+    // One wrong name, and nothing else in the call is changed either.
+    for (const wrong of [{ add_components: ["Nope"] }, { custom_fields: { Regions: ["Mars"] } }, { add_labels: ["two words"] }]) {
+      expect((await call(client, "update_issue", { issue: key, title: "Changed", ...wrong })).isError).toBe(true);
+    }
+    const { data } = await call(client, "update_issue", {
+      issue: key,
+      remove_labels: ["URGENT"],
+      remove_components: ["Backend API"],
+      custom_fields: { Regions: null },
+      estimate: null,
+    });
+    expect(data.title).toBe("Detailed");
+    expect((await call(client, "get_issue", { issue: key })).data).toMatchObject({
+      labels: ["new-one"],
+      components: [],
+      estimate: null,
+      customFields: {},
+    });
+
+    await prisma.customField.update({ where: { id: field.id }, data: { required: true } });
+    for (const blank of [null, [], ""]) {
+      const res = await call(client, "update_issue", { issue: key, title: "Changed", custom_fields: { Regions: blank } });
+      expect(res.data.error).toContain('"Regions" is required');
+    }
+    expect((await call(client, "get_issue", { issue: key })).data.title).toBe("Detailed");
+    await prisma.customField.delete({ where: { id: field.id } });
+  });
+
+  it("makes one change to several issues, reporting each", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const { data, isError } = await call(client, "update_issues", {
+      issues: ["APOLLO-1", "apollo-2", "APOLLO-1", "SECRET-1"],
+      sprint: "active",
+      priority: "HIGH",
+      add_labels: ["batch"],
+    });
+    expect(isError).toBe(false);
+    expect(data).toMatchObject({ updated: 2, failed: 1 });
+    expect(data.results[2]).toEqual({ key: "SECRET-1", error: 'No issue "SECRET-1".' });
+    expect(await prisma.issue.count({ where: { sprintId: ids.sprint, priority: "HIGH", status: "TODO" } })).toBe(2);
+    expect((await call(client, "update_issues", { issues: ["APOLLO-1"] })).data.error).toBe("Nothing to change was given.");
+  });
+
+  it("links both ways round, and unlinks", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const link = (type: string) => call(client, "link_issues", { issue: "APOLLO-1", type, other: "APOLLO-2" });
+    expect((await link("is_blocked_by")).data).toEqual({ issue: "APOLLO-1", link: "is blocked by", other: "APOLLO-2" });
+    expect((await call(client, "get_issue", { issue: "APOLLO-2" })).data.links).toMatchObject([{ type: "blocks", key: "APOLLO-1" }]);
+    expect((await link("is_blocked_by")).isError).toBe(true);
+    expect((await call(client, "link_issues", { issue: "APOLLO-1", type: "blocks", other: "SECRET-1" })).isError).toBe(true);
+
+    await link("relates_to");
+    const unlink = (type?: string) => call(client, "unlink_issues", { issue: "APOLLO-1", other: "APOLLO-2", type });
+    expect((await unlink()).data.error).toContain("is_blocked_by, relates_to");
+    expect((await unlink("blocks")).isError).toBe(true);
+    expect((await unlink("is_blocked_by")).data.removed).toBe("is blocked by");
+    expect((await unlink()).data.removed).toBe("relates to");
+    expect(await prisma.issueLink.count()).toBe(0);
+  });
+
+  it("logs work, off the remaining estimate", async () => {
+    const client = await connect(await tokenFor("sam", true));
+    await call(client, "update_issue", { issue: "APOLLO-1", estimate: "4h" });
+    const { data } = await call(client, "log_work", { issue: "APOLLO-1", time: "1h 30m", date: "2027-01-04" });
+    expect(data).toEqual({ issue: "APOLLO-1", logged: "1h 30m", date: "2027-01-04", remainingEstimate: "2h 30m" });
+    for (const time of ["soon", "0m"]) expect((await call(client, "log_work", { issue: "APOLLO-1", time })).isError).toBe(true);
+    expect((await call(client, "get_issue", { issue: "APOLLO-1" })).data.timeSpent).toBe("1h 30m");
+  });
+
+  it("watches or not, however often it's asked", async () => {
+    const client = await connect(await tokenFor("vic", true));
+    for (const watch of [true, true, false, false]) {
+      await call(client, "watch_issue", { issue: "APOLLO-1", watch });
+      expect(await prisma.watcher.count({ where: { userId: ids.vic } })).toBe(watch ? 1 : 0);
+    }
+  });
+
+  it("edits only the user's own comments, even for a project admin", async () => {
+    const [ada, sam] = [await connect(await tokenFor("ada", true)), await connect(await tokenFor("sam", true))];
+    const { id } = (await call(sam, "add_comment", { issue: "APOLLO-1", text: "Frist" })).data.comment;
+    expect((await call(ada, "edit_comment", { comment: id, text: "Ada was here" })).isError).toBe(true);
+    expect((await call(sam, "edit_comment", { comment: id, text: "First" })).data.comment).toEqual({ id, text: "First" });
+  });
+
+  it("reads history with names, page by page", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    await call(client, "assign_issues", { issues: ["APOLLO-2"], assignee: "Sam Stone" });
+    await call(client, "update_issue", { issue: "APOLLO-2", priority: "HIGH" });
+    const history = (extra: object) => call(client, "get_issue_history", { issue: "APOLLO-2", kind: "changes", ...extra });
+    const { data } = await history({});
+    expect(data.changes).toMatchObject([
+      { by: "Ada Lovelace", what: "changed the priority", to: "High" },
+      { what: "changed the assignee", to: "Sam Stone" },
+    ]);
+    expect((await history({ before: data.changes[0].id })).data.changes).toHaveLength(1);
+
+    for (let n = 1; n <= 52; n++) {
+      await prisma.comment.create({
+        data: { content: `#${n}`, issueId: (await prisma.issue.findUniqueOrThrow({ where: { key: "APOLLO-2" } })).id, authorId: ids.sam, createdAt: new Date(2027, 0, 1, 0, n) },
+      });
+    }
+    const first = (await history({ kind: "comments" })).data;
+    expect([first.total, first.comments.length, first.comments[0].text]).toEqual([52, 50, "#52"]);
+    const rest = (await history({ kind: "comments", before: first.comments[49].id })).data;
+    expect(rest.comments.map((c: any) => c.text)).toEqual(["#2", "#1"]);
+  });
+
+  it("reads and clears only the user's own inbox", async () => {
+    const [ada, sam] = [await connect(await tokenFor("ada", true)), await connect(await tokenFor("sam", true))];
+    await call(ada, "assign_issues", { issues: ["APOLLO-1", "APOLLO-2"], assignee: "Sam Stone" });
+    expect((await call(ada, "get_inbox")).data).toMatchObject({ unread: 0, notifications: [] });
+    const { data } = await call(sam, "get_inbox");
+    expect(data).toMatchObject({ unread: 2, next: null });
+    expect((await call(ada, "mark_inbox_read", { notifications: [data.notifications[0].id] })).isError).toBe(true);
+    expect((await call(sam, "mark_inbox_read", {})).isError).toBe(true);
+    expect((await call(sam, "mark_inbox_read", { notifications: [data.notifications[0].id] })).data.unread).toBe(1);
+    expect((await call(sam, "mark_inbox_read", { all: true })).data.unread).toBe(0);
+    expect((await call(sam, "get_inbox", { include_read: true })).data.notifications).toHaveLength(2);
+  });
+});
+
+describe("MCP sprints and reports", () => {
+  it("runs a sprint from plan to report", async () => {
+    const project = await prisma.project.create({ data: { name: "Runs", key: "RUNS", leadId: ids.ada, issueCounter: 2 } });
+    await prisma.projectMember.create({ data: { projectId: project.id, userId: ids.ada, role: "ADMIN" } });
+    const client = await connect(await tokenFor("ada", true));
+    const run = (tool: string, args: object = {}) => call(client, tool, { project: "RUNS", ...args });
+    for (const title of ["One", "Two"]) await run("create_issue", { title, story_points: 3 });
+
+    const made = await run("create_sprint", { name: "S1", goal: "Ship", start_date: "2027-01-04" });
+    expect(made.data).toMatchObject({ name: "S1", status: "FUTURE", goal: "Ship", startDate: "2027-01-04", endDate: null });
+    expect((await run("create_sprint", { name: "s1" })).data.error).toContain("already an open sprint");
+    expect((await run("create_sprint", { name: "S0", start_date: "2027-01-04", end_date: "2027-01-02" })).isError).toBe(true);
+    await run("create_sprint", { name: "S2" });
+    await call(client, "update_issues", { issues: ["RUNS-3", "RUNS-4"], sprint: "S1" });
+
+    expect((await run("complete_sprint")).data.error).toContain("no active sprint");
+    expect((await run("start_sprint", { sprint: "S1" })).data.error).toContain("no end date");
+    expect((await run("start_sprint", { sprint: "S1", end_date: "2027-01-15" })).data).toMatchObject({
+      status: "ACTIVE",
+      startDate: "2027-01-04",
+      endDate: "2027-01-15",
+      issues: 2,
+    });
+    expect((await run("start_sprint", { sprint: "S2", end_date: "2027-01-29" })).data.error).toContain("S1 is already active");
+    expect((await run("update_sprint", { sprint: "active", end_date: null })).isError).toBe(true);
+    expect((await run("update_sprint", { sprint: "active", name: "S2" })).isError).toBe(true);
+    expect((await run("update_sprint", { sprint: "active", goal: "Ship it", end_date: "2027-01-16" })).data).toMatchObject({
+      name: "S1",
+      goal: "Ship it",
+      endDate: "2027-01-16",
+    });
+
+    await call(client, "update_issue", { issue: "RUNS-3", status: "DONE" });
+    expect((await run("get_sprint")).data).toMatchObject({
+      name: "S1",
+      measuredIn: "story points",
+      total: 6,
+      completed: 3,
+      unfinishedIssues: [{ key: "RUNS-4" }],
+      finishedIssues: [{ key: "RUNS-3" }],
+    });
+
+    const asked = await run("complete_sprint");
+    expect(asked.isError).toBe(true);
+    expect(asked.data.unfinished).toMatchObject([{ key: "RUNS-4" }]);
+    expect((await run("complete_sprint", { move_unfinished_to: "S1" })).isError).toBe(true);
+    expect((await run("complete_sprint", { move_unfinished_to: "S2" })).data).toMatchObject({ status: "COMPLETED", movedIssues: ["RUNS-4"] });
+
+    // It's in S2 now, and still on record as what S1 left unfinished.
+    expect((await call(client, "get_issue", { issue: "RUNS-4" })).data.sprint).toBe("S2");
+    expect((await run("get_sprint", { sprint: "S1" })).data).toMatchObject({
+      total: 6,
+      completed: 3,
+      unfinishedIssues: [{ key: "RUNS-4" }],
+      finishedIssues: [{ key: "RUNS-3" }],
+    });
+    expect((await run("get_report", { report: "velocity" })).data.sprints).toMatchObject([
+      { name: "S1", committedPoints: 6, completedPoints: 3, unfinishedKnown: true },
+    ]);
+    expect((await run("get_report", { report: "breakdown", sprint: "S2" })).data).toMatchObject({ totalIssues: 1, totalPoints: 3 });
+    expect((await run("get_report", { report: "epics", sprint: "S2" })).isError).toBe(true);
+  });
+
+  it("reports epics, and nothing of a project the user can't see", async () => {
+    const client = await connect(await tokenFor("ada"));
+    await prisma.issue.update({ where: { key: "APOLLO-1" }, data: { type: "EPIC" } });
+    const epic = await prisma.issue.findUniqueOrThrow({ where: { key: "APOLLO-1" } });
+    await prisma.issue.updateMany({ where: { key: { in: ["APOLLO-2", "APOLLO-3"] } }, data: { parentId: epic.id } });
+    expect((await call(client, "get_report", { project: "APOLLO", report: "epics" })).data.epics).toMatchObject([
+      { key: "APOLLO-1", percentDone: 50, issues: { total: 2, done: 1 } },
+    ]);
+    for (const [tool, args] of [
+      ["get_report", { report: "breakdown" }],
+      ["get_sprint", {}],
+      ["list_versions", {}],
+      ["get_version", { version: "1.0" }],
+    ] as const) {
+      expect((await call(client, tool, { project: "SECRET", ...args })).data.error, tool).toContain('No project "SECRET"');
+    }
+    expect((await call(client, "get_issue_history", { issue: "SECRET-1", kind: "changes" })).data.error).toBe('No issue "SECRET-1".');
+  });
+
+  it("says a Kanban project has no sprints", async () => {
+    const project = await prisma.project.create({ data: { name: "Flow", key: "FLOW", leadId: ids.ada, boardType: "KANBAN" } });
+    await prisma.projectMember.create({ data: { projectId: project.id, userId: ids.ada, role: "ADMIN" } });
+    const client = await connect(await tokenFor("ada", true));
+    for (const [tool, args] of [["get_sprint", {}], ["create_sprint", { name: "S" }], ["complete_sprint", {}]] as const) {
+      expect((await call(client, tool, { project: "FLOW", ...args })).data.error).toContain("doesn't use sprints");
+    }
+  });
+
+  it("reads released versions, with notes", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    await call(client, "create_version", { project: "APOLLO", name: "1.0", issues: ["APOLLO-3"] });
+    await call(client, "release_version", { project: "APOLLO", version: "1.0", release_date: "2027-01-05" });
+    expect((await call(client, "list_versions", { project: "APOLLO" })).data.versions).toMatchObject([
+      { name: "1.0", status: "RELEASED", progress: { total: 1, done: 1 } },
+    ]);
+    const { data } = await call(client, "get_version", { project: "APOLLO", version: "1.0" });
+    expect(data).toMatchObject({ issueCount: 1, unfinishedIssues: 0, issues: [{ key: "APOLLO-3" }] });
+    expect(data.releaseNotes).toContain("# Release 1.0 (2027-01-05)");
   });
 });

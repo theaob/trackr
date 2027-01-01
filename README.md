@@ -485,23 +485,43 @@ has the least open work."*
    internet over HTTPS on port 443. A connector shared with a team acts as the
    token's owner for everyone who uses it.
 
+These work with any token:
+
 | Tool | What it does |
 | --- | --- |
 | `list_projects` | The projects you can see. |
-| `get_project` | Who is on a project and how much open work each has, its statuses, sprints, versions and custom fields. |
+| `get_project` | Who is on a project and how much open work each has, its statuses, sprints, versions, components, labels and custom fields. |
 | `search_issues` | Find issues with TQL. |
 | `get_issue` | One issue in full, with its latest comments. |
-| `assign_issues` | Assign up to 50 issues to someone, or unassign them. |
-| `create_issue` | Create an issue, with its custom fields. Required ones must be given. |
-| `update_issue` | Change its fields, including status, sprint and dates. |
-| `add_comment` | Comment on it. |
-| `create_version` | Plan a release, with its dates and issues. |
-| `update_version` | Rename it, change its description or dates, or add issues. |
-| `release_version` | Mark it released. Unfinished issues stay, leave or move to another version, as you choose. |
+| `get_issue_history` | All its comments, or every change made to it. |
+| `get_sprint` | How a sprint is going or went: progress, burndown, finished and unfinished issues. |
+| `get_report` | Velocity, epic progress, or issues by status, priority, type and assignee. |
+| `list_versions` | Every version, with its dates and progress. |
+| `get_version` | One version's issues, and its release notes. |
+| `get_inbox` | Your notifications. |
 
-Everything from `assign_issues` down needs a read and write token. Claude acts as the token's owner: it
+These need a read and write token:
+
+| Tool | What it does |
+| --- | --- |
+| `assign_issues` | Assign up to 50 issues to someone, or unassign them. |
+| `create_issue` | Create an issue, with its labels, components, estimate and custom fields. Required fields must be given. |
+| `update_issue` | Change any of its fields. |
+| `update_issues` | Make the same change to up to 50 issues, such as moving them into a sprint. |
+| `add_comment`, `edit_comment` | Comment on an issue, or edit a comment of yours. |
+| `link_issues`, `unlink_issues` | Link two issues (blocks, relates to, duplicates), or remove the link. |
+| `log_work` | Log time you spent on an issue. |
+| `watch_issue` | Start or stop watching an issue. |
+| `create_sprint`, `update_sprint` | Plan a sprint, or change its name, goal or dates. |
+| `start_sprint`, `complete_sprint` | Start a sprint, or complete the active one. You choose where unfinished issues go. |
+| `create_version`, `update_version` | Plan a release, or change its name, description, dates or issues. |
+| `release_version` | Mark it released. Unfinished issues stay, leave or move to another version, as you choose. |
+| `mark_inbox_read` | Mark notifications as read. |
+
+Claude acts as the token's owner: it
 has the same permissions, follows the project's workflow, and sends the same
-notifications and webhooks. It can't delete anything. Revoke the token to cut
+notifications and webhooks. It can't delete issues, comments, sprints or versions, or
+manage people and settings. Revoke the token to cut
 it off.
 
 ## ⬆️ Upgrading to 0.45.0
