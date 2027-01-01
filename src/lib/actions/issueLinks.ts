@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { attachStatusColors } from "@/lib/statusColorLookup";
 import { revalidatePath } from "next/cache";
 import { triggerWebhooks } from "@/lib/webhookEvents";
@@ -146,6 +147,7 @@ export async function createIssueLink(data: {
       revalidatePath(`/projects/${source.project?.key}`);
       if (target.projectId !== source.projectId) revalidatePath(`/projects/${target.project?.key}`);
     } catch {}
+    publishChange(target.projectId);
     triggerWebhooks("issue:linked", { link, source, target }, source.projectId, {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
       issueId: source.id,
@@ -205,6 +207,7 @@ export async function deleteIssueLink(linkId: string) {
         revalidatePath(`/projects/${link.target.project?.key}`);
       }
     } catch {}
+    publishChange(link.target.projectId);
     triggerWebhooks("issue:unlinked", { link }, link.source.projectId, {
       actor: { id: actorUser.id, name: actorUser.name, email: actorUser.email, avatarUrl: actorUser.avatarUrl },
       issueId: link.source.id,

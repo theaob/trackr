@@ -257,4 +257,39 @@ describe("IssueView", () => {
     expect(screen.getByText("Ship it")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Show older/ })).toBeNull();
   });
+
+  it("keeps what you wrote when someone else changed the description, and lets you choose", async () => {
+    const user = userEvent.setup();
+    renderView({ issue: { ...baseIssue(), description: "Before" } as Issue });
+    await settle();
+    await user.click(screen.getByText("Before"));
+    const editor = screen.getByDisplayValue("Before");
+    await user.clear(editor);
+    await user.type(editor, "Mine");
+
+    updateIssue.mockResolvedValueOnce({
+      success: false,
+      error: "Grace Hopper changed the description while you were editing it.",
+      conflict: { field: "description", current: "Theirs" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateIssue).toHaveBeenLastCalledWith("i1", expect.objectContaining({ description: "Mine", expected: { description: "Before" } }));
+    expect(await screen.findByText(/Grace Hopper changed the description/)).toBeTruthy();
+    expect(screen.getByDisplayValue("Mine")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateIssue).toHaveBeenLastCalledWith("i1", expect.objectContaining({ description: "Mine", expected: { description: "Theirs" } }));
+    await waitFor(() => expect(screen.queryByDisplayValue("Mine")).toBeNull());
+  });
+
+  it("keeps the editor open when saving the description fails", async () => {
+    const user = userEvent.setup();
+    renderView({ issue: { ...baseIssue(), description: "Before" } as Issue });
+    await settle();
+    await user.click(screen.getByText("Before"));
+    await user.type(screen.getByDisplayValue("Before"), " and after");
+    updateIssue.mockResolvedValueOnce({ success: false, error: "Offline" });
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(await screen.findByDisplayValue("Before and after")).toBeTruthy();
+  });
 });

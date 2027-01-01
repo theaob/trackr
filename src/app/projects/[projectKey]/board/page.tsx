@@ -37,7 +37,8 @@ export default async function BoardPage({ params, searchParams }: PageProps) {
   // in continuous flow, not scoped to whatever happens to be "active".
   const activeSprint =
     project.boardType === "KANBAN" ? undefined : sprints.find((s) => s.status === "ACTIVE");
-  const issues = await getBoardIssues(project.id, activeSprint?.id);
+  const board = await getBoardIssues(project.id, activeSprint?.id);
+  if (!board) throw new Error("The board could not be loaded.");
 
   const boardStatuses = workflow.statuses.filter((s) => !s.isBacklog);
 
@@ -45,7 +46,8 @@ export default async function BoardPage({ params, searchParams }: PageProps) {
     <Suspense fallback={<div className="p-6 text-xs text-muted">Loading board...</div>}>
       <KanbanBoard
         project={project as any}
-        initialIssues={issues as any}
+        initialIssues={board.issues as any}
+        initialTotal={board.total}
         users={users as any}
         sprints={sprints as any}
         versions={versions as any}

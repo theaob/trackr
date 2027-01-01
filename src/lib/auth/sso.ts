@@ -24,8 +24,11 @@ export async function loadSsoConfig(): Promise<SsoConfigRecord> {
   const existing = await prisma.ssoConfig.findUnique({ where: { id: "default" } });
   if (existing) return existing as SsoConfigRecord;
 
-  return (await prisma.ssoConfig.create({
-    data: { id: "default", enabled: false },
+  // Not a plain create: two first visitors at once would both try it.
+  return (await prisma.ssoConfig.upsert({
+    where: { id: "default" },
+    update: {},
+    create: { id: "default", enabled: false },
   })) as SsoConfigRecord;
 }
 

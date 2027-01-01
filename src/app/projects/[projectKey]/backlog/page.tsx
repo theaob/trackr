@@ -25,7 +25,7 @@ export default async function BacklogPage({ params, searchParams }: PageProps) {
   const project = await getProjectByKey(projectKey);
   if (!project) return denyPageAccess(`/projects/${projectKey}/backlog`);
 
-  const [issues, users, sprints, workflow, epics, versions] = await Promise.all([
+  const [backlog, users, sprints, workflow, epics, versions] = await Promise.all([
     getBacklogIssues(project.id),
     getProjectUsers(project.id),
     getProjectSprints(project.id),
@@ -33,12 +33,14 @@ export default async function BacklogPage({ params, searchParams }: PageProps) {
     getProjectEpics(project.id),
     getProjectVersions(project.id),
   ]);
+  if (!backlog) throw new Error("The backlog could not be loaded.");
 
   return (
     <Suspense fallback={<div className="p-6 text-xs text-muted">Loading backlog...</div>}>
       <BacklogView
         project={project as any}
-        initialIssues={issues as any}
+        initialIssues={backlog.issues as any}
+        initialTotal={backlog.total}
         users={users as any}
         initialSprints={sprints as any}
         versions={versions as any}

@@ -5,7 +5,8 @@ import { ChevronDown, FileText, ShieldAlert } from "lucide-react";
 import type { CustomField, Issue, IssueType, PriorityLevel, Project, Sprint, User, Version, WorkflowStatus } from "@/types";
 import { createIssue } from "@/lib/actions/issues";
 import { getProjectVersions } from "@/lib/actions/versions";
-import { getProjectCustomFields, batchSetIssueCustomFieldValues } from "@/lib/actions/customFields";
+import { getProjectCustomFields } from "@/lib/actions/customFields";
+import { missingRequiredField } from "@/lib/customFieldValues";
 import { getProjectWorkflow } from "@/lib/actions/workflows";
 import { IssueTypeIcon, PriorityIcon } from "@/components/common/IssueIcons";
 import UserAvatar from "@/components/common/UserAvatar";
@@ -39,6 +40,17 @@ const CHIP = "h-8 w-auto max-w-64 rounded-full";
 const TEXT_BUTTON =
   "inline-flex h-8 items-center gap-1.5 rounded-control px-2 text-[13px] text-ink-2 hover:bg-surface-sunk hover:text-ink";
 
+/** Opens this dialog with an IssueDraft, from a one-line form that couldn't ask for everything needed. */
+export const OPEN_CREATE_ISSUE_EVENT = "tamam:open-create-issue";
+
+/** What had been filled in already. */
+export interface IssueDraft {
+  title: string;
+  type: IssueType;
+  sprintId?: string | null;
+  parent?: { id: string; key: string; title: string };
+}
+
 export interface QuickCreateIssueProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -48,6 +60,8 @@ export interface QuickCreateIssueProps {
   users: User[];
   sprints: Sprint[];
   epics: Issue[];
+  /** Starts the form from this instead of empty. */
+  draft?: IssueDraft | null;
   onCreated?: (issue: Issue) => void;
 }
 
@@ -65,6 +79,7 @@ export default function QuickCreateIssue({
   users,
   sprints,
   epics,
+  draft = null,
   onCreated,
 }: QuickCreateIssueProps) {
   const { currentUser } = useCurrentUser();
@@ -112,24 +127,24 @@ export default function QuickCreateIssue({
   useEffect(() => {
     if (!open) return;
     setProjectId(project.id);
-    setTitle("");
+    setTitle(draft?.title ?? "");
     setDescription("");
     setShowDescription(false);
-    setShowMore(false);
-    setType("STORY");
+    setShowMore(!!draft);
+    setType(draft?.type ?? "STORY");
     setPriority("MEDIUM");
     setAssigneeId(NONE);
     setStoryPoints("");
     setDueDate("");
     setStartDate("");
-    setParentId(NONE);
+    setParentId(draft?.parent?.id ?? NONE);
     setError(null);
-  }, [open, project.id]);
+  }, [open, project.id, draft]);
 
   // What depends on the project: its sprint, fields, workflow and versions.
   useEffect(() => {
     if (!open) return;
-    setSprintId(activeSprintId);
+    setSprintId(draft ? (draft.sprintId ?? NONE) : activeSprintId);
     setVersionId(NONE);
     let live = true;
     getProjectCustomFields(projectId).then((fields) => {
@@ -144,7 +159,7 @@ export default function QuickCreateIssue({
     return () => {
       live = false;
     };
-  }, [open, projectId, activeSprintId]);
+  }, [open, projectId, activeSprintId, draft]);
 
   useEffect(() => {
     if (showDescription && focusDescription.current) {
@@ -169,7 +184,7 @@ export default function QuickCreateIssue({
       titleRef.current?.focus();
       return;
     }
-    const missing = customFields.find((f) => f.required && !(customValues[f.id] ?? "").trim().replace(/^\[\]$/, ""));
+    const missing = missingRequiredField(customFields, customValues);
     if (missing) {
       setShowMore(true);
       setError(`${missing.name} is required.`);
@@ -198,6 +213,7 @@ export default function QuickCreateIssue({
       versionId: versionId === NONE ? null : versionId,
       parentId: type === "EPIC" || parentId === NONE ? null : parentId,
       status: sprint ? firstStatus : (backlogStatus ?? firstStatus),
+      customFieldValues: customValues,
     });
 
     if (!res.success || !res.issue) {
@@ -205,7 +221,6 @@ export default function QuickCreateIssue({
       setError(res.error || "The issue couldn't be created.");
       return;
     }
-    if (Object.keys(customValues).length > 0) await batchSetIssueCustomFieldValues(res.issue.id, customValues);
     setSubmitting(false);
 
     const issue = res.issue as Issue;
@@ -224,7 +239,10 @@ export default function QuickCreateIssue({
     }
   }
 
-  const typeOptions: SelectOption[] = TYPES.map((t) => ({ ...t, icon: <IssueTypeIcon type={t.value} className="h-4 w-4" /> }));
+  const typeChoices = draft?.type === "SUBTASK" ? [...TYPES, { value: "SUBTASK" as IssueType, label: "Subtask" }] : TYPES;
+  const parentChoices =
+    draft?.parent && !projectEpics.some((e) => e.id === draft.parent!.id) ? [draft.parent, ...projectEpics] : projectEpics;
+  const typeOptions: SelectOption[] = typeChoices.map((t) => ({ ...t, icon: <IssueTypeIcon type={t.value} className="h-4 w-4" /> }));
   const priorityOptions: SelectOption[] = PRIORITIES.map((p) => ({
     ...p,
     icon: <PriorityIcon priority={p.value} className="h-4 w-4" />,
@@ -382,15 +400,15 @@ export default function QuickCreateIssue({
                   />
                 </Field>
               )}
-              {type !== "EPIC" && projectEpics.length > 0 && (
-                <Field label="Parent epic">
+              {type !== "EPIC" && parentChoices.length > 0 && (
+                <Field label={type === "SUBTASK" ? "Parent" : "Parent epic"}>
                   <Combobox
                     value={parentId}
                     onChange={setParentId}
                     searchPlaceholder="Find an epic…"
                     options={[
                       { value: NONE, label: "None" },
-                      ...projectEpics.map((e) => ({ value: e.id, label: e.title, description: e.key, keywords: e.key })),
+                      ...parentChoices.map((e) => ({ value: e.id, label: e.title, description: e.key, keywords: e.key })),
                     ]}
                   />
                 </Field>

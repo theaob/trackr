@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Project, User, Sprint, Issue } from "@/types";
-import QuickCreateIssue from "@/components/issues/QuickCreateIssue";
+import QuickCreateIssue, { OPEN_CREATE_ISSUE_EVENT, type IssueDraft } from "@/components/issues/QuickCreateIssue";
 import CreateProjectModal from "@/components/projects/CreateProjectModal";
 import { SearchProvider } from "@/context/SearchContext";
 import { StatusColorsProvider } from "@/context/StatusColorsContext";
@@ -36,6 +36,7 @@ export default function ProjectLayoutClient({
   const { currentUser } = useCurrentUser();
   const permissions = useProjectPermissions(currentProject);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [issueDraft, setIssueDraft] = useState<IssueDraft | null>(null);
   const [isCreateProjectModalOpen, setIsCreateProjectModalOpen] = useState(false);
 
   const { registerCreateIssue } = useKeyboardShortcutsContext();
@@ -46,6 +47,16 @@ export default function ProjectLayoutClient({
       setIsCreateModalOpen(true);
     });
   }, [registerCreateIssue, permissions.canCreateIssue]);
+
+  React.useEffect(() => {
+    if (!permissions.canCreateIssue) return;
+    const openWithDraft = (e: Event) => {
+      setIssueDraft((e as CustomEvent<IssueDraft>).detail);
+      setIsCreateModalOpen(true);
+    };
+    window.addEventListener(OPEN_CREATE_ISSUE_EVENT, openWithDraft);
+    return () => window.removeEventListener(OPEN_CREATE_ISSUE_EVENT, openWithDraft);
+  }, [permissions.canCreateIssue]);
 
   const openCreateIssue = permissions.canCreateIssue ? () => setIsCreateModalOpen(true) : undefined;
   const openCreateProject = currentUser?.canCreateProjects ? () => setIsCreateProjectModalOpen(true) : undefined;
@@ -65,7 +76,11 @@ export default function ProjectLayoutClient({
         {permissions.canCreateIssue && (
           <QuickCreateIssue
             open={isCreateModalOpen}
-            onOpenChange={setIsCreateModalOpen}
+            onOpenChange={(open) => {
+              setIsCreateModalOpen(open);
+              if (!open) setIssueDraft(null);
+            }}
+            draft={issueDraft}
             project={currentProject}
             allProjects={projects}
             users={users}

@@ -119,3 +119,43 @@ export function matchNamed<T extends { id: string; name: string }>(items: T[], v
   }
   throw new ToolError(`No open ${what} "${value}". Choose from: ${items.map((i) => i.name).join(", ") || "none"}.`);
 }
+
+export type CustomFieldInput = string | number | boolean | string[];
+
+/** Custom field values by field name, as the stored text by field id. */
+export async function customFieldValuesByName(
+  projectId: string,
+  given: Record<string, CustomFieldInput>
+): Promise<Record<string, string>> {
+  const names = Object.keys(given);
+  if (names.length === 0) return {};
+  const fields = await prisma.customField.findMany({ where: { projectId } });
+
+  return Object.fromEntries(
+    names.map((name) => {
+      const field = fields.find((f) => f.name.toLowerCase() === name.trim().toLowerCase());
+      if (!field) {
+        throw new ToolError(`No custom field "${name}". Fields: ${fields.map((f) => f.name).join(", ") || "none"}.`);
+      }
+      const value = given[name];
+      const wrong = (expected: string) => new ToolError(`"${field.name}" takes ${expected}.`);
+
+      if (field.type === "MULTI_SELECT" || field.type === "SELECT") {
+        const options: string[] = field.options ? JSON.parse(field.options) : [];
+        const picked = (Array.isArray(value) ? value : [value]).map(String);
+        const matched = picked.map((p) => options.find((o) => o.toLowerCase() === p.trim().toLowerCase()));
+        if (matched.includes(undefined)) throw wrong(`one of: ${options.join(", ")}`);
+        if (field.type === "MULTI_SELECT") return [field.id, JSON.stringify(matched)];
+        if (matched.length !== 1) throw wrong("one option");
+        return [field.id, matched[0]!];
+      }
+      if (Array.isArray(value)) throw wrong("a single value");
+      const text = String(value).trim();
+      if (field.type === "CHECKBOX" && !["true", "false"].includes(text)) throw wrong("true or false");
+      if (field.type === "NUMBER" && (text === "" || !Number.isFinite(Number(text)))) throw wrong("a number");
+      if (field.type === "DATE" && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw wrong("a date as YYYY-MM-DD");
+      if (field.type === "URL" && !/^https?:\/\//i.test(text)) throw wrong("a web address");
+      return [field.id, text];
+    })
+  );
+}

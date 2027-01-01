@@ -206,7 +206,7 @@ export default function ReportsView({
                   <Headline
                     label={`${report.sprint.name ?? "Sprint"} complete`}
                     value={`${completionPct}%`}
-                    detail={`${report.sprint.status === "ACTIVE" ? "In progress" : "Completed"} · ${dateRange}`}
+                    detail={`${report.sprint.status === "ACTIVE" ? "In progress" : "Completed"} · ${dateRange}${report.unfinishedKnown ? "" : " · unfinished work wasn't recorded"}`}
                     figures={[
                       { label: "Done", value: report.completedPoints, unit: `of ${report.totalPoints} ${unit}` },
                       { label: "Issues done", value: report.completedIssues, unit: `of ${report.totalIssues}` },

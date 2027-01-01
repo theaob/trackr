@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { CustomFieldType } from "@/types";
 import { revalidatePath } from "next/cache";
 import {
@@ -10,6 +11,7 @@ import {
   requireProjectPermission,
   toActionError,
 } from "@/lib/auth/guards";
+import { isBlankFieldValue } from "@/lib/customFieldValues";
 
 export async function getProjectCustomFields(projectId: string) {
   try {
@@ -161,11 +163,15 @@ export async function setIssueCustomFieldValue(
 
     const trimmed = (value ?? "").trim();
 
-    if (trimmed === "") {
+    if (isBlankFieldValue(trimmed)) {
+      const problem = await clearingRequiredField(customFieldId);
+      if (problem) return { success: false as const, error: problem };
+
       // Remove if empty
       await prisma.customFieldValue.deleteMany({
         where: { issueId, customFieldId },
       });
+      publishChange(projectId);
       return { success: true as const, value: null };
     }
 
@@ -185,57 +191,17 @@ export async function setIssueCustomFieldValue(
       include: { customField: true },
     });
 
+    publishChange(projectId);
     return { success: true as const, value: val };
   } catch (error) {
     return toActionError(error, "Failed to set custom field value");
   }
 }
 
-export async function batchSetIssueCustomFieldValues(
-  issueId: string,
-  values: Record<string, string>
-) {
-  try {
-    const projectId = await projectIdForIssue(issueId);
-    await requireProjectPermission(projectId, "EDIT_ISSUE");
-
-    const entries = Object.entries(values);
-    if (entries.length === 0) return { success: true as const };
-
-    await assertFieldsBelongToProject(
-      projectId,
-      entries.map(([customFieldId]) => customFieldId)
-    );
-
-    await prisma.$transaction(
-      entries.map(([customFieldId, rawVal]) => {
-        const val = (rawVal ?? "").trim();
-        if (val === "") {
-          return prisma.customFieldValue.deleteMany({
-            where: { issueId, customFieldId },
-          });
-        }
-        return prisma.customFieldValue.upsert({
-          where: {
-            issueId_customFieldId: {
-              issueId,
-              customFieldId,
-            },
-          },
-          update: { value: val },
-          create: {
-            issueId,
-            customFieldId,
-            value: val,
-          },
-        });
-      })
-    );
-
-    return { success: true as const };
-  } catch (error) {
-    return toActionError(error, "Failed to batch set custom field values");
-  }
+/** Why this field can't be emptied, if it's required. */
+async function clearingRequiredField(id: string): Promise<string | null> {
+  const field = await prisma.customField.findUnique({ where: { id }, select: { name: true, required: true } });
+  return field?.required ? `"${field.name}" is required in this project.` : null;
 }
 
 /**

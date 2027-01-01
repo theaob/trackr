@@ -13,7 +13,7 @@ import {
 import { getCurrentUser } from "@/lib/auth/session";
 import { checkWebhookUrl } from "@/lib/webhookUrl";
 import { deliverWebhook } from "@/lib/webhookEvents";
-import { TQLParser } from "@/lib/tql/parser";
+import { checkTql } from "@/lib/tql/unsupported";
 
 /**
  * A webhook is administered by the project it belongs to. Instance-wide
@@ -103,10 +103,8 @@ export async function createWebhook(data: {
     }
 
     if (jqlFilter && jqlFilter.trim()) {
-      const parsed = TQLParser.parse(jqlFilter.trim());
-      if (!parsed.success) {
-        return { success: false, error: `Invalid TQL filter: ${parsed.error.message}` };
-      }
+      const checked = checkTql(jqlFilter.trim());
+      if (!checked.ok) return { success: false, error: `Invalid TQL filter: ${checked.error}` };
     }
 
     const webhook = await prisma.webhook.create({
@@ -158,10 +156,8 @@ export async function updateWebhook(
     if (data.enabled !== undefined) updateData.enabled = data.enabled;
     if (data.jqlFilter !== undefined) {
       if (data.jqlFilter && data.jqlFilter.trim()) {
-        const parsed = TQLParser.parse(data.jqlFilter.trim());
-        if (!parsed.success) {
-          return { success: false, error: `Invalid TQL filter: ${parsed.error.message}` };
-        }
+        const checked = checkTql(data.jqlFilter.trim());
+        if (!checked.ok) return { success: false, error: `Invalid TQL filter: ${checked.error}` };
         updateData.jqlFilter = data.jqlFilter.trim();
       } else {
         updateData.jqlFilter = null;
@@ -216,11 +212,8 @@ export async function getWebhookDeliveries(webhookId: string): Promise<WebhookDe
  */
 export async function validateWebhookJql(query: string): Promise<{ valid: boolean; error?: string }> {
   if (!query || !query.trim()) return { valid: true };
-  const parsed = TQLParser.parse(query.trim());
-  if (!parsed.success) {
-    return { valid: false, error: parsed.error.message };
-  }
-  return { valid: true };
+  const checked = checkTql(query.trim());
+  return checked.ok ? { valid: true } : { valid: false, error: checked.error };
 }
 
 /**

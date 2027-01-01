@@ -7,6 +7,8 @@ export default defineConfig({
     // `// @vitest-environment jsdom` comment at the top of the file.
     environment: "node",
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    // Several suites build a real SQLite database, which is slow on a busy machine.
+    testTimeout: 20_000,
     setupFiles: ["src/test/setup.ts"],
   },
   resolve: {

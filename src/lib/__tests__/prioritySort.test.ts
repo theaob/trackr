@@ -34,6 +34,7 @@ vi.mock("@/lib/db", () => {
       issue,
       sprint: { findMany: vi.fn(async () => []) },
       version: { findMany: vi.fn(async () => []) },
+      workflowStatus: { findMany: vi.fn(async () => []) },
       $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
     },
   };

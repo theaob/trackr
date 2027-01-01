@@ -34,8 +34,20 @@ import { getProjectWorkflow } from "@/lib/actions/workflows";
 import { getWatchState, toggleWatch } from "@/lib/actions/watchers";
 import { uploadAttachment } from "@/lib/actions/attachments";
 import { MAX_ATTACHMENT_SIZE, formatFileSize, generatePastedImageFileName } from "@/lib/attachments";
-import { oldestLoadedId, withCommentCountChange, withOlderHistory, type HistoryKind } from "@/lib/issueHistory";
+import { oldestLoadedId, refreshedIssue, withCommentCountChange, withOlderHistory, type HistoryKind } from "@/lib/issueHistory";
+import { isBlankFieldValue } from "@/lib/customFieldValues";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import type { ImagePasteResult } from "@/components/common/MentionInput";
+
+/** Someone else changed the text being edited; nothing was saved. */
+export interface EditConflict {
+  /** Who changed what, in words. */
+  message: string;
+  /** What's saved now. */
+  current: string;
+}
+
+type EditResult = "saved" | "failed" | EditConflict;
 
 /** What the page hosting the view already has loaded; anything missing is fetched. */
 export interface IssueContext {
@@ -219,8 +231,25 @@ export function useIssueData({
 
   const fail = useCallback((title: string, description?: string) => toast({ title, description, tone: "danger" }), [toast]);
 
-  const apply = useCallback(
-    async (changes: Partial<Issue>, payload: Parameters<typeof updateIssue>[1]) => {
+  // Changes made by anyone else while this issue is open.
+  const live = useLiveRefresh(projectId, async () => {
+    const [fresh, values, watching] = await Promise.all([
+      getIssueByKeyOrId(issueId),
+      getIssueCustomFieldValues(issueId),
+      signedIn ? getWatchState(issueId) : null,
+    ]);
+    if (!fresh || currentRef.current.id !== fresh.id) return null;
+    return () => {
+      publish(refreshedIssue(currentRef.current, fresh as unknown as Issue));
+      setCustomFieldValues(Object.fromEntries(values.map((v) => [v.customFieldId, v.value])));
+      if (watching) setWatch({ watching: watching.watching, count: watching.count });
+      setLoaded(true);
+    };
+  });
+  const { holding } = live;
+
+  const save = useCallback(
+    async (changes: Partial<Issue>, payload: Parameters<typeof updateIssue>[1]): Promise<EditResult> => {
       const previous = currentRef.current;
       const optimistic = { ...previous, ...changes };
       publish(optimistic);
@@ -233,20 +262,30 @@ export function useIssueData({
           comments: currentRef.current.comments,
           activityLogs: currentRef.current.activityLogs,
         });
-      } else {
-        publish(previous);
-        fail("Couldn't save the change", res.error);
+        return "saved";
       }
+      if ("conflict" in res && res.conflict) {
+        const { field, current: now } = res.conflict;
+        publish({ ...previous, [field]: now });
+        return { message: res.error, current: now };
+      }
+      publish(previous);
+      fail("Couldn't save the change", res.error);
+      return "failed";
     },
     [currentUser?.id, publish, fail]
   );
+  const apply = useMemo(() => holding(save), [holding, save]);
 
-  const setTitle = (title: string) => {
+  // `from` is the text the edit started from, so a change made by someone else
+  // in the meantime is reported instead of overwritten.
+  const setTitle = async (title: string, from: string) => {
     const next = title.trim();
-    if (!next || next === currentRef.current.title) return;
-    return apply({ title: next }, { title: next });
+    if (!next || next === currentRef.current.title) return "saved" as const;
+    return apply({ title: next }, { title: next, expected: { title: from } });
   };
-  const setDescription = (description: string) => apply({ description }, { description });
+  const setDescription = (description: string, from: string) =>
+    apply({ description }, { description, expected: { description: from } });
   const setType = (type: IssueType) => apply({ type }, { type });
   const setStatus = (status: IssueStatus) => apply({ status }, { status });
   const setPriority = (priority: PriorityLevel) => apply({ priority }, { priority });
@@ -280,24 +319,26 @@ export function useIssueData({
     return apply({ startDate }, { startDate });
   };
 
-  const setCustomFieldValue = async (fieldId: string, value: string) => {
+  const setCustomFieldValue = live.holding(async (fieldId: string, value: string) => {
     setCustomFieldValues((prev) => ({ ...prev, [fieldId]: value }));
+    // A required field can be empty while it's being retyped, but not saved so.
+    if (isBlankFieldValue(value) && customFields.find((f) => f.id === fieldId)?.required) return;
     const res = (await setIssueCustomFieldValue(currentRef.current.id, fieldId, value)) as
       | { success?: boolean; error?: string }
       | undefined;
     if (res && res.success === false) fail("Couldn't save the field", res.error);
-  };
+  });
 
-  const toggleWatching = async () => {
+  const toggleWatching = live.holding(async () => {
     const previous = watch;
     setWatch({ watching: !previous.watching, count: previous.watching ? Math.max(0, previous.count - 1) : previous.count + 1 });
     const res = await toggleWatch(currentRef.current.id);
     if (res.success) setWatch({ watching: res.watching, count: res.count });
     else setWatch(previous);
-  };
+  });
 
   // ---- Comments and history -------------------------------------------------
-  const addNewComment = async (text: string): Promise<boolean> => {
+  const addNewComment = live.holding(async (text: string): Promise<boolean> => {
     const content = text.trim();
     if (!content || !currentUser) return false;
     const before = currentRef.current;
@@ -323,9 +364,9 @@ export function useIssueData({
     publish(withCommentCountChange({ ...latest, comments: (latest.comments ?? []).filter((c) => c.id !== tempId) }, -1));
     fail("Couldn't add the comment", res.error);
     return false;
-  };
+  });
 
-  const removeComment = async (commentId: string) => {
+  const removeComment = live.holding(async (commentId: string) => {
     const before = currentRef.current;
     publish(withCommentCountChange({ ...before, comments: (before.comments ?? []).filter((c) => c.id !== commentId) }, -1));
     const res = await deleteComment(commentId);
@@ -333,9 +374,9 @@ export function useIssueData({
       publish(before);
       fail("Couldn't delete the comment", res.error);
     }
-  };
+  });
 
-  const loadOlder = async (kinds: HistoryKind[]) => {
+  const loadOlder = live.holding(async (kinds: HistoryKind[]) => {
     const target = currentRef.current.id;
     setLoadingOlder(kinds);
     try {
@@ -352,7 +393,7 @@ export function useIssueData({
     } finally {
       setLoadingOlder(null);
     }
-  };
+  });
 
   // ---- Everything else that hangs off the issue --------------------------------
   const patch = (changes: (issue: Issue) => Partial<Issue>) => publish({ ...currentRef.current, ...changes(currentRef.current) });

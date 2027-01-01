@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { revalidatePath } from "next/cache";
 import {
   projectIdForComponent,
@@ -13,6 +14,7 @@ import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
 import { isValidComponentName, normalizeComponentName } from "@/lib/components";
 
 async function revalidateProject(projectId: string) {
+  publishChange(projectId);
   try {
     const project = await prisma.project.findUnique({ where: { id: projectId }, select: { key: true } });
     if (project) revalidatePath(`/projects/${project.key}`);

@@ -16,6 +16,7 @@ import {
 import { isDoneStatus } from "@/lib/workflowDisplay";
 import SectionHeader, { SectionAction } from "./SectionHeader";
 import { useToast } from "@/components/ui/Toast";
+import { OPEN_CREATE_ISSUE_EVENT, type IssueDraft } from "./QuickCreateIssue";
 import { Select } from "@/components/ui/Select";
 import { Tooltip } from "@/components/ui/Popover";
 
@@ -133,6 +134,13 @@ export default function ChildIssuesSection({
         );
       }
       onChildAdded(res.issue as unknown as Issue);
+      setNewTitle("");
+      setIsCreating(false);
+    } else if (res.missingField) {
+      // This form can't ask for a required field; the full one can.
+      const { id, key, title: parentTitle } = parentIssue;
+      const draft: IssueDraft = { title, type: newType, parent: { id, key, title: parentTitle } };
+      window.dispatchEvent(new CustomEvent(OPEN_CREATE_ISSUE_EVENT, { detail: draft }));
       setNewTitle("");
       setIsCreating(false);
     } else {

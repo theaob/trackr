@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Project, Issue, User, Sprint, IssueType, PriorityLevel, WorkflowStatus, Version } from "@/types";
 import { PriorityIcon } from "@/components/common/IssueIcons";
@@ -8,7 +8,9 @@ import UserAvatar from "@/components/common/UserAvatar";
 
 import IssuePanel from "@/components/issue/IssuePanel";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
-import { useRefetchOnFocus } from "@/hooks/useRefetchOnFocus";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import NotShownNotice from "@/components/common/NotShownNotice";
+import { OPEN_CREATE_ISSUE_EVENT, type IssueDraft } from "@/components/issues/QuickCreateIssue";
 import { createSprint, startSprint, completeSprint, reorderBacklogIssue, renameSprint, deleteSprint, getProjectSprints } from "@/lib/actions/sprints";
 import { createIssue, getIssueByKeyOrId, getBacklogIssues, getProjectEpics, bulkUpdateIssues } from "@/lib/actions/issues";
 import BacklogRow from "./BacklogRow";
@@ -39,6 +41,8 @@ import { format } from "date-fns";
 interface BacklogViewProps {
   project: Project;
   initialIssues: Issue[];
+  /** How many there are in all, when the server left some out. */
+  initialTotal?: number;
   users: User[];
   initialSprints: Sprint[];
   versions?: Version[];
@@ -50,6 +54,7 @@ interface BacklogViewProps {
 export default function BacklogView({
   project,
   initialIssues,
+  initialTotal = initialIssues.length,
   users,
   initialSprints,
   versions = [],
@@ -78,17 +83,25 @@ export default function BacklogView({
     }
   }, [initialEpics]);
 
-  // Pick up issues and sprints changed in another tab or by someone else.
-  useRefetchOnFocus(async () => {
-    const [freshIssues, freshSprints, freshEpics] = await Promise.all([
+  // How many issues the list has no room for.
+  const [notShown, setNotShown] = useState(initialTotal - initialIssues.length);
+
+  // Issues, sprints and epics changed by anyone else.
+  const live = useLiveRefresh(project.id, async () => {
+    const [fresh, freshSprints, freshEpics] = await Promise.all([
       getBacklogIssues(project.id),
       getProjectSprints(project.id),
       getProjectEpics(project.id),
     ]);
-    setIssues(freshIssues as unknown as Issue[]);
-    setSprints(freshSprints as unknown as Sprint[]);
-    setEpics(freshEpics as unknown as Issue[]);
+    if (!fresh) return null;
+    return () => {
+      setIssues(fresh.issues as unknown as Issue[]);
+      setNotShown(fresh.total - fresh.issues.length);
+      setSprints(freshSprints as unknown as Sprint[]);
+      setEpics(freshEpics as unknown as Issue[]);
+    };
   });
+  const releaseDrag = useRef<(() => void) | null>(null);
 
   const handleOpenEpic = (epicIdOrKey: string) => {
     const found =
@@ -114,7 +127,8 @@ export default function BacklogView({
   // Sync issues if initialIssues prop updates
   useEffect(() => {
     setIssues(initialIssues);
-  }, [initialIssues]);
+    setNotShown(initialTotal - initialIssues.length);
+  }, [initialIssues, initialTotal]);
 
   // Issues created elsewhere (quick create, the backlog) arrive as tamam:issue-created
   useEffect(() => {
@@ -425,7 +439,7 @@ export default function BacklogView({
   };
 
   // Complete Sprint Action
-  const handleCompleteSprintSubmit = async (e: React.FormEvent) => {
+  const handleCompleteSprintSubmit = live.holding(async (e: React.FormEvent) => {
     e.preventDefault();
     if (!completingSprint) return;
 
@@ -451,10 +465,10 @@ export default function BacklogView({
 
       setCompletingSprint(null);
     }
-  };
+  });
 
   // Move Issue Sprint
-  const handleMoveIssue = async (issueId: string, targetSprintId: string | null) => {
+  const handleMoveIssue = live.holding(async (issueId: string, targetSprintId: string | null) => {
     if (issueId.startsWith("temp-")) return;
 
     // Prevent moving epics to sprints or moving items to finished sprints
@@ -522,10 +536,10 @@ export default function BacklogView({
       setIssues(previousIssues);
       if (res.error) toast({ title: res.error, tone: "danger" });
     }
-  };
+  });
 
   // Move Issue to Top or Bottom of Current Container
-  const handleReorderEdge = async (issueId: string, position: "top" | "bottom") => {
+  const handleReorderEdge = live.holding(async (issueId: string, position: "top" | "bottom") => {
     if (!permissions.canMoveIssue || isFiltered || issueId.startsWith("temp-")) return;
     const targetIssue = issues.find((i) => i.id === issueId);
     if (!targetIssue) return;
@@ -568,10 +582,18 @@ export default function BacklogView({
       setIssues(previousIssues);
       if (res.error) toast({ title: res.error, tone: "danger" });
     }
-  };
+  });
 
   // Drag and Drop Handler
   const handleDragEnd = async (result: DropResult) => {
+    try {
+      await dropIssue(result);
+    } finally {
+      releaseDrag.current?.();
+    }
+  };
+
+  const dropIssue = async (result: DropResult) => {
     if (!permissions.canMoveIssue || isFiltered) {
       return;
     }
@@ -717,7 +739,7 @@ export default function BacklogView({
 
   // Inline Quick Create Issue: resolves true once it's saved, so the row can
   // stay open for the next one.
-  const createInline = async (sprintId: string | null, titleText: string, inlineType: IssueType): Promise<boolean> => {
+  const createInline = live.holding(async (sprintId: string | null, titleText: string, inlineType: IssueType): Promise<boolean> => {
     if (!titleText.trim()) return false;
 
     // Prevent creating in finished sprints
@@ -809,9 +831,15 @@ export default function BacklogView({
     }
     // Roll back; the row keeps what was typed.
     setIssues((prev) => prev.filter((i) => i.id !== tempId));
+    if (res.missingField) {
+      // One line can't ask for a required field; the full form can.
+      const draft: IssueDraft = { title: titleText, type: inlineType, sprintId };
+      window.dispatchEvent(new CustomEvent(OPEN_CREATE_ISSUE_EVENT, { detail: draft }));
+      return true;
+    }
     toast({ title: "Couldn't create the issue", description: res.error, tone: "danger" });
     return false;
-  };
+  });
 
   // ---- Selecting several rows ------------------------------------------------
   const visibleRowIds = useMemo(() => {
@@ -833,7 +861,7 @@ export default function BacklogView({
    * Moves the selected issues, in the order they're shown, to the end of a
    * sprint or the backlog. Epics stay where they are: they can't be in a sprint.
    */
-  const moveSelectedTo = async (targetSprintId: string | null) => {
+  const moveSelectedTo = live.holding(async (targetSprintId: string | null) => {
     const order = new Map(visibleRowIds.map((id, i) => [id, i]));
     const moving = issues
       .filter((i) => selection.ids.has(i.id) && !i.id.startsWith("temp-") && !(targetSprintId && i.type === "EPIC"))
@@ -869,9 +897,9 @@ export default function BacklogView({
       toast({ title: `Moved ${moving.length} ${moving.length === 1 ? "issue" : "issues"} to ${where}`, tone: "success" });
       clearSelection();
     }
-  };
+  });
 
-  const updateSelected = async (changes: { assigneeId?: string | null; priority?: PriorityLevel }, what: string) => {
+  const updateSelected = live.holding(async (changes: { assigneeId?: string | null; priority?: PriorityLevel }, what: string) => {
     const ids = selectedIds.filter((id) => !id.startsWith("temp-"));
     if (!ids.length) return;
     const previous = issues;
@@ -889,7 +917,7 @@ export default function BacklogView({
       return;
     }
     toast({ title: `Changed the ${what} of ${ids.length} ${ids.length === 1 ? "issue" : "issues"}`, tone: "success" });
-  };
+  });
 
   const statusColor = (name: string) => statuses.find((st) => st.name === name)?.color;
   const dragBlockedReason = !permissions.canMoveIssue ? null : isFiltered ? "Reordering is paused while the list is filtered" : null;
@@ -980,7 +1008,9 @@ export default function BacklogView({
         </div>
       </div>
 
-      <DragDropContext onDragEnd={handleDragEnd}>
+      <NotShownNotice count={notShown} where="in this list" href={`/projects/${encodeURIComponent(project.key)}/issues`} />
+
+      <DragDropContext onBeforeCapture={() => (releaseDrag.current = live.hold())} onDragEnd={handleDragEnd}>
         <div className="flex flex-col gap-4 pb-6">
           {!isKanban &&
             [...activeSprints, ...futureSprints].map((sprint) => {

@@ -20,7 +20,7 @@ import type { Issue, IssueStatus, Label, PriorityLevel, Project, Sprint, User, V
 import { useCurrentUser } from "@/context/UserContext";
 import { useSearch } from "@/context/SearchContext";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
-import { useRefetchOnFocus } from "@/hooks/useRefetchOnFocus";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { bulkDeleteIssues, bulkUpdateIssues, getPaginatedIssues } from "@/lib/actions/issues";
 import { bulkAddLabel } from "@/lib/actions/labels";
 import { createSavedView, deleteSavedView, updateSavedView } from "@/lib/actions/savedViews";
@@ -198,11 +198,20 @@ export default function IssuesListView({
     [allProjects, project.id, project.key]
   );
 
+  const projectIdOrNull = (key: string) => {
+    const id = projectIdFor(key);
+    return id === "ALL" ? null : id;
+  };
+
+  // The issue open beside the list when the list last refreshed by itself: it
+  // stays open even if it has left the list, or another is first now.
+  const [keptIssue, setKeptIssue] = useState<Issue | null>(null);
+
   const requestRef = useRef(0);
   const fetchIssues = useCallback(
-    async ({ background = false }: { background?: boolean } = {}) => {
+    async () => {
       const request = ++requestRef.current;
-      if (!background) setIsLoading(true);
+      setIsLoading(true);
       try {
         const res = await getPaginatedIssues({
           projectId: projectIdFor(query.filters.projectKey),
@@ -219,13 +228,13 @@ export default function IssuesListView({
         setIssues(res.issues as unknown as Issue[]);
         setTotalCount(res.totalCount);
         setTotalPages(res.totalPages);
-        const listed = new Set(res.issues.map((i) => i.id));
-        setSelectedIds((prev) => (background ? new Set([...prev].filter((id) => listed.has(id))) : new Set()));
+        setSelectedIds(new Set());
+        setKeptIssue(null);
         setSelectedIssueId((prev) => resolveNextSelectedIssueId(prev, res.issues));
       } catch (err) {
         console.error("Failed to load issues", err);
       } finally {
-        if (!background && request === requestRef.current) setIsLoading(false);
+        if (request === requestRef.current) setIsLoading(false);
       }
     },
     [projectIdFor, query.filters.projectKey, page, pageSize, tql, currentUser?.id]
@@ -243,7 +252,28 @@ export default function IssuesListView({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchIssues changes with everything it depends on
   }, [fetchIssues]);
 
-  useRefetchOnFocus(() => fetchIssues({ background: true }));
+  // Changes made by anyone else. What's selected and what's open stay so.
+  const shownIssue = useRef<Issue | null>(null);
+  const live = useLiveRefresh(query.filters.projectKey ? projectIdOrNull(query.filters.projectKey) : null, async () => {
+    const request = requestRef.current;
+    const res = await getPaginatedIssues({
+      projectId: projectIdFor(query.filters.projectKey),
+      page,
+      pageSize,
+      tql,
+      currentUserId: currentUser?.id,
+    });
+    // A newer query is loading, or this one is wrong, which its own fetch says.
+    if (request !== requestRef.current || ("error" in res && res.error)) return null;
+    return () => {
+      setIssues(res.issues as unknown as Issue[]);
+      setTotalCount(res.totalCount);
+      setTotalPages(res.totalPages);
+      const listed = new Set(res.issues.map((i) => i.id));
+      setSelectedIds((prev) => new Set([...prev].filter((id) => listed.has(id))));
+      setKeptIssue(shownIssue.current);
+    };
+  });
 
   // The address follows the page, so a view or query can be shared or bookmarked.
   useEffect(() => {
@@ -389,7 +419,7 @@ export default function IssuesListView({
 
   // ---- Bulk actions (table) ----------------------------------------------------------------
   const canSelect = permissions.canEditIssue || permissions.canDeleteIssue;
-  const runBulk = async (
+  const runBulk = live.holding(async (
     what: string,
     action: () => Promise<{ success: true; succeeded: number; failed: { id: string; error: string }[] } | { success: false; error: string }>
   ) => {
@@ -410,7 +440,7 @@ export default function IssuesListView({
       toast({ title: `Changed ${res.succeeded} ${res.succeeded === 1 ? "issue" : "issues"}`, tone: "success", duration: 2500 });
     }
     await fetchIssues();
-  };
+  });
   const ids = () => [...selectedIds];
 
   const exportCSV = () => {
@@ -428,12 +458,17 @@ export default function IssuesListView({
   // ---- Issue open in the split view or the panel ---------------------------------------------
   const doneStatusNames = useMemo(() => statuses.filter((s) => s.category === "DONE").map((s) => s.name), [statuses]);
   const statusColor = useCallback((name: string) => statuses.find((s) => s.name === name)?.color, [statuses]);
-  const selectedIssue = useMemo(() => issues.find((i) => i.id === selectedIssueId) ?? issues[0] ?? null, [selectedIssueId, issues]);
+  const selectedIssue = useMemo(() => {
+    const listed = (id: string | null | undefined) => issues.find((i) => i.id === id);
+    return listed(selectedIssueId) ?? listed(keptIssue?.id) ?? keptIssue ?? issues[0] ?? null;
+  }, [selectedIssueId, issues, keptIssue]);
+  shownIssue.current = selectedIssue;
   const isMobileDetailOpen = Boolean(selectedIssueId);
   const handleUpdated = useCallback((updated: Issue) => setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i))), []);
   const handleDeleted = useCallback((id: string) => {
     setIssues((prev) => prev.filter((i) => i.id !== id));
     setSelectedIssueId((prev) => (prev === id ? null : prev));
+    setKeptIssue((prev) => (prev?.id === id ? null : prev));
     setPanelIssue((prev) => (prev?.id === id ? null : prev));
   }, []);
   const splitNav = useIssueStepper(selectedIssue, issues, (next) => setSelectedIssueId(next.id));

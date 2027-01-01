@@ -42,6 +42,7 @@ import { Field, Input, Textarea } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { cn } from "@/components/ui/cn";
+import { checkTql } from "@/lib/tql/unsupported";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
 import {
   CustomFieldIcon,
@@ -775,6 +776,11 @@ export default function ProjectSettingsView({
                                   TQL: {wh.jqlFilter}
                                 </span>
                               </Tooltip>
+                            )}
+                            {wh.jqlFilter && !checkTql(wh.jqlFilter).ok && (
+                              <span className="text-[11px] font-normal text-danger">
+                                This filter isn&apos;t understood, so issue events aren&apos;t sent. Delete this webhook and add it again with a working filter.
+                              </span>
                             )}
                           </div>
                           <div className="text-[11px] font-mono text-muted mt-0.5 max-w-sm truncate">

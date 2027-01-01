@@ -16,6 +16,7 @@ import { cn } from "@/components/ui/cn";
 import { calendarDateKey } from "@/lib/calendarDate";
 import { isOverdue } from "@/lib/dueDate";
 import { allowedNextStatusNames, prettifyStatusName } from "@/lib/workflowDisplay";
+import { isBlankFieldValue } from "@/lib/customFieldValues";
 import type { IssueData } from "./useIssueData";
 
 export type PickerName = "status" | "assignee" | "priority";
@@ -390,6 +391,9 @@ export default function IssueProperties({ data, openPicker, onOpenPickerChange }
                 readOnly={!canEdit}
                 onChange={(value) => canEdit && actions.setCustomFieldValue(field.id, value)}
               />
+              {field.required && canEdit && isBlankFieldValue(data.customFieldValues[field.id]) && (
+                <p className="mt-0.5 text-[11px] leading-tight text-danger">Required. Empty isn&apos;t saved.</p>
+              )}
               {field.description && <p className="mt-0.5 text-[11px] leading-tight text-ink-2">{field.description}</p>}
             </Property>
           ))}

@@ -22,9 +22,17 @@ describe("unsupportedTqlParts", () => {
   });
 
   it("names unknown fields and operators a field doesn't take, wherever they are", () => {
-    expect(check("asignee = Ada")).toEqual(["asignee ="]);
-    expect(check('project = APOLLO AND (type = BUG OR NOT summry ~ "x")')).toEqual(["summry ~"]);
-    expect(check('dueDate < "soon"')).toEqual(["dueDate <"]);
+    expect(check("asignee = Ada")).toEqual(['asignee = "Ada"']);
+    expect(check('project = APOLLO AND (type = BUG OR NOT summry ~ "x")')).toEqual(['summry ~ "x"']);
+    expect(check('dueDate < "soon"')).toEqual(['dueDate < "soon"']);
     expect(check("type = BUG ORDER BY colour")).toEqual(["ORDER BY colour"]);
+  });
+
+  it("names values a field can't have", () => {
+    expect(check("priority != Hgh")).toEqual(['priority != "Hgh"']);
+    expect(check("type in (Bug, Banana)")).toEqual(['type in ("Bug", "Banana")']);
+    expect(check("statusCategory = Shipped")).toEqual(['statusCategory = "Shipped"']);
+    expect(check("assignee = nobody()")).toEqual(["assignee = nobody()"]);
+    expect(check("sprint in (openSprints(), nope())")).toEqual(["sprint in (openSprints(), nope())"]);
   });
 });

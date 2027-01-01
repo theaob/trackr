@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import type { Prisma } from "@prisma/client";
 import { priorityPage } from "@/lib/prioritySort";
 import { IssueStatus, IssueType, PriorityLevel, WebhookActor, WebhookChangelogItem } from "@/types";
@@ -32,12 +33,16 @@ import {
   getWorkflowStatuses,
   isTransitionAllowed,
 } from "@/lib/workflow";
-import { TQLParser } from "@/lib/tql/parser";
-import { TQLCompiler } from "@/lib/tql/compiler";
+import { prepareTql } from "@/lib/tql/prepare";
+import { logFieldChanges } from "@/lib/fieldHistory";
+import { issueFieldError } from "@/lib/issueRules";
+import { isBlankFieldValue, missingRequiredField } from "@/lib/customFieldValues";
 
 const USER_SELECT = { select: DISPLAY_USER_SELECT } as const;
 
-function revalidateProjectRoutes(projectKey: string) {
+/** Everything showing the project is out of date, in this browser and everyone else's. */
+function revalidateProjectRoutes(projectKey: string, projectId: string) {
+  publishChange(projectId);
   try {
     revalidatePath(`/projects/${projectKey}`);
     revalidatePath(`/projects/${projectKey}/board`);
@@ -165,37 +170,61 @@ export async function searchProjectIssuesForEpic(projectId: string, epicId: stri
   }
 }
 
+/** Cards a board loads. More than this is slow to drag around and impossible to read. */
+const BOARD_ISSUE_LIMIT = 500;
+/** Rows the backlog loads from open sprints, and again from the backlog itself. */
+const BACKLOG_ISSUE_LIMIT = 1000;
+
+const CARD_INCLUDE = {
+  project: true,
+  assignee: USER_SELECT,
+  reporter: USER_SELECT,
+  version: true,
+  parent: { select: { id: true, key: true, title: true, type: true } },
+  ...LABELS_INCLUDE,
+} satisfies Prisma.IssueInclude;
+
+/**
+ * A board's cards, and how many issues belong on it in all. Past the limit,
+ * open work comes first and the longest-finished issues are left out. Null
+ * when it couldn't be loaded, so the caller can keep what it has.
+ */
 export async function getBoardIssues(projectId: string, activeSprintId?: string | null) {
   try {
     await requireProjectAccess(projectId);
 
-    const backlogNames = activeSprintId ? [] : await getBacklogStatusNames(projectId);
-    const issues = await prisma.issue.findMany({
-      where: activeSprintId
-        ? { projectId, sprintId: activeSprintId }
-        : { projectId, sprintId: null, status: { notIn: backlogNames } },
-      include: {
-        project: true,
-        assignee: USER_SELECT,
-        reporter: USER_SELECT,
-        version: true,
-        parent: {
-          select: {
-            id: true,
-            key: true,
-            title: true,
-            type: true,
-          },
-        },
-        ...LABELS_INCLUDE,
-      },
-      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-      take: 150,
-    });
-    return issues;
+    const [backlogNames, doneNames] = await Promise.all([
+      activeSprintId ? [] : getBacklogStatusNames(projectId),
+      getDoneStatusNames(projectId),
+    ]);
+    const where = activeSprintId
+      ? { projectId, sprintId: activeSprintId }
+      : { projectId, sprintId: null, status: { notIn: backlogNames } };
+    const [total, open] = await Promise.all([
+      prisma.issue.count({ where }),
+      prisma.issue.findMany({
+        where: { AND: [where, { status: { notIn: doneNames } }] },
+        include: CARD_INCLUDE,
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+        take: BOARD_ISSUE_LIMIT,
+      }),
+    ]);
+    const room = BOARD_ISSUE_LIMIT - open.length;
+    const done = room
+      ? await prisma.issue.findMany({
+          where: { AND: [where, { status: { in: doneNames } }] },
+          include: CARD_INCLUDE,
+          orderBy: { updatedAt: "desc" },
+          take: room,
+        })
+      : [];
+    const issues = [...open, ...done].sort(
+      (a, b) => a.order - b.order || a.createdAt.getTime() - b.createdAt.getTime()
+    );
+    return { issues, total };
   } catch (error) {
     console.error("Failed to fetch board issues:", error);
-    return [];
+    return null;
   }
 }
 
@@ -293,61 +322,40 @@ export async function getOlderIssueHistory(
   }
 }
 
+/** Issues in open sprints plus the backlog, and how many there are in all. Null when it couldn't be loaded. */
 export async function getBacklogIssues(projectId: string) {
   try {
     await requireProjectAccess(projectId);
 
     const backlogNames = await getBacklogStatusNames(projectId);
 
-    // Return issues in sprints (up to 300) + top backlog items (up to 100).
     // Epics are excluded: epics span multiple sprints and are managed via roadmap/filters.
-    const [sprintIssues, backlogIssues] = await Promise.all([
-      prisma.issue.findMany({
-        where: { projectId, sprintId: { not: null }, type: { not: "EPIC" } },
-        include: {
-          project: true,
-          assignee: USER_SELECT,
-          reporter: USER_SELECT,
-          version: true,
-          parent: {
-            select: {
-              id: true,
-              key: true,
-              title: true,
-              type: true,
-            },
-          },
-          ...LABELS_INCLUDE,
-        },
-        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-        take: 300,
-      }),
-      prisma.issue.findMany({
-        where: { projectId, sprintId: null, status: { in: backlogNames }, type: { not: "EPIC" } },
-        include: {
-          project: true,
-          assignee: USER_SELECT,
-          reporter: USER_SELECT,
-          version: true,
-          parent: {
-            select: {
-              id: true,
-              key: true,
-              title: true,
-              type: true,
-            },
-          },
-          ...LABELS_INCLUDE,
-        },
-        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-        take: 500,
-      }),
+    const planned: Prisma.IssueWhereInput = {
+      projectId,
+      sprint: { status: { not: "COMPLETED" } },
+      type: { not: "EPIC" },
+    };
+    const backlog: Prisma.IssueWhereInput = {
+      projectId,
+      sprintId: null,
+      status: { in: backlogNames },
+      type: { not: "EPIC" },
+    };
+    const page = {
+      include: CARD_INCLUDE,
+      orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      take: BACKLOG_ISSUE_LIMIT,
+    } satisfies Prisma.IssueFindManyArgs;
+    const [plannedIssues, backlogIssues, total] = await Promise.all([
+      prisma.issue.findMany({ where: planned, ...page }),
+      prisma.issue.findMany({ where: backlog, ...page }),
+      prisma.issue.count({ where: { OR: [planned, backlog] } }),
     ]);
 
-    return [...sprintIssues, ...backlogIssues];
+    return { issues: [...plannedIssues, ...backlogIssues], total };
   } catch (error) {
     console.error("Failed to fetch backlog issues:", error);
-    return [];
+    return null;
   }
 }
 
@@ -356,7 +364,6 @@ export interface PaginatedIssuesParams {
   page?: number;
   pageSize?: number;
   search?: string;
-  preset?: string;
   currentUserId?: string;
   type?: string;
   status?: string;
@@ -391,31 +398,12 @@ export async function getPaginatedIssues(params: PaginatedIssuesParams) {
     let orderBy: any = {};
 
     if (params.tql && params.tql.trim()) {
-      const parseRes = TQLParser.parse(params.tql);
-      if (!parseRes.success) {
-        return { ...empty, error: parseRes.error.message };
-      }
-
-      const [activeSprints, unreleasedVersions] = await Promise.all([
-        prisma.sprint.findMany({
-          where: { projectId: { in: accessibleIds }, status: "ACTIVE" },
-          select: { id: true },
-        }),
-        prisma.version.findMany({
-          where: { projectId: { in: accessibleIds }, status: "UNRELEASED" },
-          select: { id: true },
-        }),
-      ]);
-
-      const compiler = new TQLCompiler({
-        currentUserId: user?.id,
-        accessibleProjectIds: accessibleIds,
+      const compiled = await prepareTql(params.tql, {
+        projectIds: accessibleIds,
+        userId: user?.id,
         emailMatchProjectIds: Array.from(await teamProjectIds(user?.id)),
-        activeSprintIds: activeSprints.map((s) => s.id),
-        unreleasedVersionIds: unreleasedVersions.map((v) => v.id),
       });
-
-      const compiled = compiler.compile(parseRes.query);
+      if (!compiled.ok) return { ...empty, error: compiled.error };
       where = compiled.where;
       if (compiled.orderBy.length > 0) {
         orderBy = compiled.orderBy;
@@ -467,20 +455,6 @@ export async function getPaginatedIssues(params: PaginatedIssuesParams) {
 
       if (params.label && params.label !== "ALL") {
         where.labels = { some: { label: { name: params.label } } };
-      }
-
-      const singleProjectId = params.projectId && params.projectId !== "ALL" ? params.projectId : null;
-      const doneNames = singleProjectId ? await getDoneStatusNames(singleProjectId) : ["DONE"];
-
-      if (params.preset === "MY_OPEN" && user) {
-        where.assigneeId = user.id;
-        where.status = { notIn: doneNames };
-      } else if (params.preset === "REPORTED_BY_ME" && user) {
-        where.reporterId = user.id;
-      } else if (params.preset === "DONE") {
-        where.status = { in: doneNames };
-      } else if (params.preset === "HIGH_PRIORITY") {
-        where.priority = { in: ["HIGH", "HIGHEST"] };
       }
 
       if (params.search && params.search.trim()) {
@@ -571,7 +545,7 @@ export async function getPaginatedIssues(params: PaginatedIssuesParams) {
     };
   } catch (error) {
     console.error("Failed to fetch paginated issues:", error);
-    return empty;
+    return { ...empty, error: "The issues couldn't be loaded. Try again." };
   }
 }
 
@@ -591,12 +565,33 @@ export async function createIssue(data: {
   startDate?: string | null;
   dueDate?: string | null;
   order?: number;
+  /** By custom field id. Every required field of the project must be here. */
+  customFieldValues?: Record<string, string>;
 }) {
   try {
     const { user } = await requireProjectPermission(data.projectId, "CREATE_ISSUE");
 
-    const title = data.title?.trim();
-    if (!title) return { success: false, error: "Issue title is required" };
+    const problem = issueFieldError({ ...data, title: data.title ?? "" });
+    if (problem) return { success: false as const, error: problem };
+    const title = data.title.trim();
+
+    const values = data.customFieldValues ?? {};
+    const customFields = await prisma.customField.findMany({
+      where: { projectId: data.projectId },
+      select: { id: true, name: true, required: true },
+    });
+    if (Object.keys(values).some((id) => !customFields.some((f) => f.id === id))) {
+      return { success: false as const, error: "Custom field does not belong to this project" };
+    }
+    const missing = missingRequiredField(customFields, values);
+    if (missing) {
+      // The quick one-line forms open the full one when they see `missingField`.
+      return {
+        success: false as const,
+        error: `"${missing.name}" is required in this project.`,
+        missingField: missing.name,
+      };
+    }
 
     const project = await prisma.project.findUnique({
       where: { id: data.projectId },
@@ -703,6 +698,11 @@ export async function createIssue(data: {
           assigneeId: data.assigneeId || null,
           reporterId,
           parentId: data.parentId || null,
+          customFieldValues: {
+            create: Object.entries(values)
+              .filter(([, value]) => !isBlankFieldValue(value))
+              .map(([customFieldId, value]) => ({ customFieldId, value: value.trim() })),
+          },
         },
         include: {
           assignee: USER_SELECT,
@@ -748,7 +748,7 @@ export async function createIssue(data: {
       where: "description",
     });
 
-    revalidateProjectRoutes(project.key);
+    revalidateProjectRoutes(project.key, data.projectId);
 
     triggerWebhooks("issue:created", newIssue, data.projectId, {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
@@ -843,6 +843,22 @@ async function parentCycleError(issueId: string, parentId: string): Promise<stri
     ancestorId = ancestor?.parentId ?? null;
   }
   return null;
+}
+
+/** The fields logFieldChanges compares, without the rest of the row. */
+function trackedFields(issue: {
+  title: string;
+  description: string | null;
+  type: string;
+  storyPoints: number | null;
+  startDate: Date | null;
+  dueDate: Date | null;
+  sprintId: string | null;
+  versionId: string | null;
+  parentId: string | null;
+}) {
+  const { title, description, type, storyPoints, startDate, dueDate, sprintId, versionId, parentId } = issue;
+  return { title, description, type, storyPoints, startDate, dueDate, sprintId, versionId, parentId };
 }
 
 interface AssignmentState {
@@ -968,11 +984,19 @@ export async function updateIssue(
     parentId?: string | null;
     /** Ignored: the actor is taken from the session. */
     updatedByUserId?: string;
+    /**
+     * The text this edit started from. If it has changed since, the edit is
+     * refused instead of overwriting what someone else wrote.
+     */
+    expected?: { title?: string; description?: string | null };
   }
 ) {
   try {
     const projectId = await projectIdForIssue(id);
     const { user } = await requireProjectPermission(projectId, "EDIT_ISSUE");
+
+    const problem = issueFieldError(data);
+    if (problem) return { success: false as const, error: problem };
 
     const existing = await prisma.issue.findUnique({
       where: { id },
@@ -980,6 +1004,24 @@ export async function updateIssue(
     });
 
     if (!existing) throw new Error("Issue not found");
+
+    for (const field of ["title", "description"] as const) {
+      const expected = data.expected?.[field];
+      if (expected === undefined || data[field] === undefined) continue;
+      const now = existing[field] ?? "";
+      if (now === (expected ?? "") || now === (data[field] ?? "")) continue;
+      const last = await prisma.activityLog.findFirst({
+        where: { issueId: id, field, action: `${field.toUpperCase()}_CHANGED` },
+        orderBy: { createdAt: "desc" },
+        select: { user: { select: { id: true, name: true } } },
+      });
+      const who = !last ? "Someone" : last.user.id === user.id ? "You" : last.user.name;
+      return {
+        success: false as const,
+        error: `${who} changed the ${field} while you were editing it.`,
+        conflict: { field, current: now },
+      };
+    }
 
     if (data.status !== undefined && data.status !== existing.status) {
       const allowed = await isTransitionAllowed(projectId, existing.status, data.status);
@@ -1028,7 +1070,7 @@ export async function updateIssue(
     const updated = await prisma.issue.update({
       where: { id },
       data: {
-        ...(data.title !== undefined && { title: data.title }),
+        ...(data.title !== undefined && { title: data.title.trim() }),
         ...(data.description !== undefined && { description: data.description }),
         ...(data.status !== undefined && { status: data.status }),
         ...(data.priority !== undefined && { priority: data.priority }),
@@ -1095,6 +1137,7 @@ export async function updateIssue(
       }
 
       await recordAssignmentChanges(existing, updated, actorId);
+      await logFieldChanges([{ issueId: id, before: existing, after: trackedFields(updated) }], actorId);
 
       // People newly mentioned in the description hear about it.
       if (data.description !== undefined && data.description !== existing.description && data.description) {
@@ -1108,7 +1151,7 @@ export async function updateIssue(
       }
     }
 
-    revalidateProjectRoutes(existing.project.key);
+    revalidateProjectRoutes(existing.project.key, existing.projectId);
 
     const actor: WebhookActor = {
       id: user.id,
@@ -1189,7 +1232,7 @@ export async function updateIssue(
 }
 
 /** Guards against a caller submitting an unreasonable reordering payload. */
-const MAX_REORDER_BATCH = 500;
+const MAX_REORDER_BATCH = BACKLOG_ISSUE_LIMIT;
 
 export async function updateIssueStatusAndOrder(
   issueId: string,
@@ -1224,6 +1267,9 @@ export async function updateIssueStatusAndOrder(
     if (!existing) throw new Error("Issue not found");
 
     if (extraData) {
+      const problem = issueFieldError({ priority: extraData.priority });
+      if (problem) return { success: false as const, error: problem };
+
       // Dropping a card in another lane edits the field the lanes group by,
       // which takes the same permission as editing it on the issue.
       const editsFields = (["assigneeId", "parentId", "priority"] as const).some(
@@ -1352,8 +1398,9 @@ export async function updateIssueStatusAndOrder(
     }
 
     await recordAssignmentChanges(existing, updated, actorId);
+    await logFieldChanges([{ issueId, before: existing, after: trackedFields(updated) }], actorId);
 
-    revalidateProjectRoutes(existing.project.key);
+    revalidateProjectRoutes(existing.project.key, existing.projectId);
 
     const actor: WebhookActor = {
       id: user.id,
@@ -1422,7 +1469,7 @@ export async function deleteIssue(id: string) {
     // Attachment rows cascade with the issue; their files on disk don't.
     await deleteIssueAttachmentDir(id);
 
-    revalidateProjectRoutes(issue.project.key);
+    revalidateProjectRoutes(issue.project.key, issue.projectId);
 
     triggerWebhooks(
       "issue:deleted",

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { CheckCircle2, LogOut } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { Field, Input } from "@/components/ui/Field";
 import { changePassword, signOutOtherSessions } from "@/lib/actions/auth";
 
@@ -11,6 +12,11 @@ interface AccountSecurityModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
+
+const REVOKE_LABEL = "Also revoke my access tokens (scripts and Claude stop working until you make new ones)";
+
+const revokedText = (count: number) =>
+  count === 0 ? "" : ` ${count} access ${count === 1 ? "token was" : "tokens were"} revoked.`;
 
 /** Change your password, or end your sessions on other devices. */
 export default function AccountSecurityModal({ isOpen, onClose }: AccountSecurityModalProps) {
@@ -20,6 +26,11 @@ export default function AccountSecurityModal({ isOpen, onClose }: AccountSecurit
   const [saving, setSaving] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordChanged, setPasswordChanged] = useState(false);
+
+  // Tokens aren't sessions: unless revoked, they keep working through both.
+  const [revokeTokens, setRevokeTokens] = useState(true);
+  const [revokeTokensToo, setRevokeTokensToo] = useState(true);
+  const [tokensRevoked, setTokensRevoked] = useState(0);
 
   const [signingOut, setSigningOut] = useState(false);
   const [signOutResult, setSignOutResult] = useState<string | null>(null);
@@ -33,6 +44,8 @@ export default function AccountSecurityModal({ isOpen, onClose }: AccountSecurit
     setPasswordError(null);
     setPasswordChanged(false);
     setSignOutResult(null);
+    setRevokeTokens(true);
+    setRevokeTokensToo(true);
     onClose();
   };
 
@@ -45,13 +58,14 @@ export default function AccountSecurityModal({ isOpen, onClose }: AccountSecurit
       return;
     }
     setSaving(true);
-    const res = await changePassword(current, next);
+    const res = await changePassword(current, next, { revokeTokens });
     setSaving(false);
     if (res.success) {
       setCurrent("");
       setNext("");
       setConfirm("");
       setPasswordChanged(true);
+      setTokensRevoked(res.revokedTokens);
     } else {
       setPasswordError(res.error || "Couldn't change your password.");
     }
@@ -59,10 +73,12 @@ export default function AccountSecurityModal({ isOpen, onClose }: AccountSecurit
 
   const handleSignOutOthers = async () => {
     setSigningOut(true);
-    const res = await signOutOtherSessions();
+    const res = await signOutOtherSessions({ revokeTokens: revokeTokensToo });
     setSigningOut(false);
     setSignOutResult(
-      res.success ? "Signed out everywhere else. This browser stays signed in." : res.error || "Something went wrong."
+      res.success
+        ? `Signed out everywhere else. This browser stays signed in.${revokedText(res.revokedTokens)}`
+        : res.error || "Something went wrong."
     );
   };
 
@@ -88,9 +104,10 @@ export default function AccountSecurityModal({ isOpen, onClose }: AccountSecurit
             </Field>
             {passwordChanged && (
               <p role="status" className="flex items-center gap-1.5 text-xs text-success">
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Password changed. Other devices have been signed out.
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Password changed. Other devices have been signed out.{revokedText(tokensRevoked)}
               </p>
             )}
+            <Checkbox label={REVOKE_LABEL} checked={revokeTokens} onChange={(e) => setRevokeTokens(e.target.checked)} />
             <Button type="submit" variant="primary" loading={saving}>
               Change password
             </Button>
@@ -103,6 +120,7 @@ export default function AccountSecurityModal({ isOpen, onClose }: AccountSecurit
             <p className="text-xs text-muted">
               Signed in somewhere you shouldn&apos;t be, or on a shared computer? End every session except this one.
             </p>
+            <Checkbox label={REVOKE_LABEL} checked={revokeTokensToo} onChange={(e) => setRevokeTokensToo(e.target.checked)} />
             <Button onClick={handleSignOutOthers} loading={signingOut}>
               {!signingOut && <LogOut className="h-3.5 w-3.5" aria-hidden="true" />}
               Sign out everywhere else

@@ -241,7 +241,8 @@ export class TQLParser {
     if (token.type === "NUMBER") {
       this.advance();
       const num = Number(token.value);
-      return { type: "NUMBER", value: isNaN(num) ? 0 : num };
+      const value = isNaN(num) ? 0 : num;
+      return String(value) === token.value ? { type: "NUMBER", value } : { type: "NUMBER", value, raw: token.value };
     }
 
     // Identifier / Function / Value without quotes

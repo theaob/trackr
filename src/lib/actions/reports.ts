@@ -3,7 +3,7 @@
 import prisma from "@/lib/db";
 import { requireProjectAccess, projectIdForSprint } from "@/lib/auth/guards";
 import { getDoneStatusNames, getWorkflowStatuses } from "@/lib/workflow";
-import { computeBurndown } from "@/lib/burndown";
+import { computeBurndown, statusAsOf } from "@/lib/burndown";
 import { computeCumulativeFlow, CFDCategory, CFDStatus } from "@/lib/cfd";
 import { CATEGORY_COLORS, UNKNOWN_STATUS_COLOR, stackingOrder } from "@/lib/statusColors";
 
@@ -22,6 +22,69 @@ export async function getReportableSprints(projectId: string) {
   }
 }
 
+interface SprintForScope {
+  id: string;
+  status: string;
+  completedAt: Date | null;
+}
+
+interface SprintScope {
+  issues: { id: string; storyPoints: number | null; status: string }[];
+  /** Up to the sprint's completion, for a completed one. */
+  statusChanges: { issueId: string; oldValue: string | null; newValue: string | null; createdAt: Date }[];
+}
+
+/** Completing a sprint has recorded its unfinished issues only since 0.45.0. */
+function unfinishedKnown(sprint: SprintForScope): boolean {
+  return sprint.status !== "COMPLETED" || sprint.completedAt !== null;
+}
+
+/**
+ * What each sprint had taken on. A completed sprint is described as it was
+ * when it was completed: the issues it left unfinished are included though
+ * they've moved on, and later status changes don't rewrite it.
+ */
+async function sprintScopes(sprints: SprintForScope[]): Promise<Map<string, SprintScope>> {
+  const sprintId = { in: sprints.map((s) => s.id) };
+  const [kept, unfinished] = await Promise.all([
+    prisma.issue.findMany({
+      where: { sprintId },
+      select: { id: true, sprintId: true, storyPoints: true, status: true },
+    }),
+    prisma.sprintUnfinishedIssue.findMany({
+      where: { sprintId },
+      select: { issueId: true, sprintId: true, storyPoints: true, status: true },
+    }),
+  ]);
+  const allChanges = await prisma.activityLog.findMany({
+    where: {
+      action: "STATUS_CHANGED",
+      issue: { OR: [{ sprintId }, { unfinishedInSprints: { some: { sprintId } } }] },
+    },
+    select: { issueId: true, oldValue: true, newValue: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const changesOf = new Map<string, SprintScope["statusChanges"]>();
+  for (const change of allChanges) changesOf.set(change.issueId, [...(changesOf.get(change.issueId) ?? []), change]);
+
+  return new Map(
+    sprints.map((sprint) => {
+      const end = sprint.status === "COMPLETED" ? sprint.completedAt : null;
+      const left = unfinished.filter((u) => u.sprintId === sprint.id).map(({ issueId, ...u }) => ({ ...u, id: issueId }));
+      const leftIds = new Set(left.map((u) => u.id));
+      const done = kept
+        .filter((i) => i.sprintId === sprint.id && !leftIds.has(i.id))
+        .map((i) => (end ? { ...i, status: statusAsOf(i, changesOf.get(i.id) ?? [], end) } : i));
+      const issues = [...done, ...left].map(({ id, storyPoints, status }) => ({ id, storyPoints, status }));
+      // Completing the sprint is itself logged, moments after `end`.
+      const statusChanges = issues
+        .flatMap((i) => changesOf.get(i.id) ?? [])
+        .filter((c) => !end || c.createdAt.getTime() < end.getTime());
+      return [sprint.id, { issues, statusChanges }];
+    })
+  );
+}
+
 export async function getSprintReport(sprintId: string) {
   try {
     const projectId = await projectIdForSprint(sprintId);
@@ -30,18 +93,7 @@ export async function getSprintReport(sprintId: string) {
     const sprint = await prisma.sprint.findUnique({ where: { id: sprintId } });
     if (!sprint) return null;
 
-    const issues = await prisma.issue.findMany({
-      where: { sprintId },
-      select: { id: true, key: true, title: true, storyPoints: true, status: true, createdAt: true },
-    });
-
-    const issueIds = issues.map((i) => i.id);
-    const statusChanges = issueIds.length
-      ? await prisma.activityLog.findMany({
-          where: { issueId: { in: issueIds }, action: "STATUS_CHANGED" },
-          select: { issueId: true, oldValue: true, newValue: true, createdAt: true },
-        })
-      : [];
+    const { issues, statusChanges } = (await sprintScopes([sprint])).get(sprint.id)!;
 
     const [doneNames, statuses] = await Promise.all([
       getDoneStatusNames(projectId),
@@ -89,6 +141,7 @@ export async function getSprintReport(sprintId: string) {
         endDate: sprint.endDate,
         goal: sprint.goal,
       },
+      unfinishedKnown: unfinishedKnown(sprint),
       totalPoints,
       completedPoints,
       totalIssues: issues.length,
@@ -115,6 +168,8 @@ export interface VelocitySprintItem {
   completedIssues: number;
   committedIssues: number;
   reliabilityPct: number;
+  /** False when what the sprint left unfinished was never recorded, so "committed" is only what it finished. */
+  unfinishedKnown: boolean;
 }
 
 export interface ProjectVelocityReport {
@@ -141,28 +196,21 @@ export async function getProjectVelocity(projectId: string, limit = 8): Promise<
           status: true,
           startDate: true,
           endDate: true,
-          issues: {
-            select: {
-              id: true,
-              storyPoints: true,
-              status: true,
-              createdAt: true,
-            },
-          },
+          completedAt: true,
         },
       }),
     ]);
+    const scopes = await sprintScopes(sprints);
 
     const sprintItems: VelocitySprintItem[] = sprints.map((s) => {
-      const allIssues = s.issues;
+      const allIssues = scopes.get(s.id)!.issues;
       const doneIssues = allIssues.filter((i) => doneNames.includes(i.status));
 
       const completedPoints = doneIssues.reduce((sum, i) => sum + (i.storyPoints ?? 0), 0);
       const totalPoints = allIssues.reduce((sum, i) => sum + (i.storyPoints ?? 0), 0);
 
-      // For completed sprints, if issues were moved out, completedPoints was the baseline.
-      const committedPoints = Math.max(totalPoints, completedPoints);
-      const committedIssues = Math.max(allIssues.length, doneIssues.length);
+      const committedPoints = totalPoints;
+      const committedIssues = allIssues.length;
       const completedIssues = doneIssues.length;
 
       const reliabilityPct =
@@ -184,6 +232,7 @@ export async function getProjectVelocity(projectId: string, limit = 8): Promise<
         completedIssues,
         committedIssues,
         reliabilityPct,
+        unfinishedKnown: unfinishedKnown(s),
       };
     });
 
@@ -365,8 +414,9 @@ export async function getProjectDistribution(
       BUG: "#E5493A",
       TASK: "#4BADE8",
       EPIC: "#904EE2",
+      SUBTASK: "#6B7280",
     };
-    const typeOrder = ["STORY", "BUG", "TASK", "EPIC"];
+    const typeOrder = ["STORY", "BUG", "TASK", "SUBTASK", "EPIC"];
     const byType = typeOrder.map((t) => {
       const matching = issues.filter((i) => i.type === t);
       return {

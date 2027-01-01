@@ -27,11 +27,15 @@ import EditSprintModal from "@/components/sprints/EditSprintModal";
 import CreateVersionModal from "@/components/releases/CreateVersionModal";
 import Link from "next/link";
 import { PriorityIcon } from "@/components/common/IssueIcons";
-import { useRefetchOnFocus } from "@/hooks/useRefetchOnFocus";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { getSprintOptions } from "@/lib/actions/sprints";
+import NotShownNotice from "@/components/common/NotShownNotice";
 
 interface KanbanBoardProps {
   project: Project;
   initialIssues: Issue[];
+  /** How many there are in all, when the server left some out. */
+  initialTotal?: number;
   users: User[];
   sprints: Sprint[];
   versions?: Version[];
@@ -53,6 +57,7 @@ interface Swimlane {
 export default function KanbanBoard({
   project,
   initialIssues,
+  initialTotal = initialIssues.length,
   users,
   sprints,
   versions = [],
@@ -101,11 +106,27 @@ export default function KanbanBoard({
 
   const [issues, setIssues] = useState<Issue[]>(initialIssues);
 
-  // Pick up cards moved in another tab or by someone else.
-  useRefetchOnFocus(async () => {
-    const fresh = await getBoardIssues(project.id, activeSprint?.id);
-    if (Array.isArray(fresh)) setIssues(fresh as unknown as Issue[]);
+  // How many of the board's issues it has no room for.
+  const [notShown, setNotShown] = useState(initialTotal - initialIssues.length);
+
+  // Cards moved, sprints started and work added by anyone else.
+  const live = useLiveRefresh(project.id, async () => {
+    const openSprints = isKanban ? [] : await getSprintOptions(project.id);
+    const fresh = await getBoardIssues(project.id, openSprints.find((s) => s.status === "ACTIVE")?.id);
+    if (!fresh) return null;
+    return () => {
+      setIssues(fresh.issues as unknown as Issue[]);
+      setNotShown(fresh.total - fresh.issues.length);
+      if (!isKanban) {
+        setBoardSprints((prev) => [
+          ...openSprints.map((s) => ({ ...prev.find((p) => p.id === s.id), ...s }) as Sprint),
+          // Ones no longer open have been completed (or deleted, and nothing here shows those).
+          ...prev.filter((p) => !openSprints.some((s) => s.id === p.id)).map((p) => ({ ...p, status: "COMPLETED" as const })),
+        ]);
+      }
+    };
   });
+  const releaseDrag = React.useRef<(() => void) | null>(null);
 
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
   const [isReleaseModalOpen, setIsReleaseModalOpen] = useState(false);
@@ -242,7 +263,8 @@ export default function KanbanBoard({
   // Sync issues if initialIssues prop updates
   useEffect(() => {
     setIssues(initialIssues);
-  }, [initialIssues]);
+    setNotShown(initialTotal - initialIssues.length);
+  }, [initialIssues, initialTotal]);
 
   // Issues created elsewhere (quick create, the backlog) arrive as tamam:issue-created
   useEffect(() => {
@@ -419,7 +441,7 @@ export default function KanbanBoard({
    * keyboard drag and the card's menu all come down to. Moving between lanes
    * changes the field the lanes group by.
    */
-  const moveIssue = async (issueId: string, srcLaneId: string, dest: { laneId: string; status: IssueStatus }, destIndex: number) => {
+  const moveIssue = live.holding(async (issueId: string, srcLaneId: string, dest: { laneId: string; status: IssueStatus }, destIndex: number) => {
     if (!permissions.canMoveIssue) return;
     const targetIssue = issues.find((i) => i.id === issueId);
     if (!targetIssue) return;
@@ -515,9 +537,17 @@ export default function KanbanBoard({
       toast({ title: `Couldn't move ${targetIssue.key}`, description: res.error, tone: "danger" });
     }
     return res.success;
-  };
+  });
 
   const handleDragEnd = async (result: DropResult) => {
+    try {
+      await dropCard(result);
+    } finally {
+      releaseDrag.current?.();
+    }
+  };
+
+  const dropCard = async (result: DropResult) => {
     const { source, destination, draggableId } = result;
     if (!destination) return;
     if (source.droppableId === destination.droppableId && source.index === destination.index) return;
@@ -663,6 +693,8 @@ export default function KanbanBoard({
           </div>
         )}
 
+        <NotShownNotice count={notShown} where="on this board" href={moreFiltersHref} />
+
         <BoardFilters
           users={users}
           filters={filters}
@@ -707,7 +739,7 @@ export default function KanbanBoard({
         onWheel={handleUserInteraction}
         className="relative flex-1 snap-x snap-mandatory overflow-auto scroll-smooth pb-3 md:snap-none"
       >
-        <DragDropContext onDragEnd={handleDragEnd}>
+        <DragDropContext onBeforeCapture={() => (releaseDrag.current = live.hold())} onDragEnd={handleDragEnd}>
           {groupBy === "NONE" ? (
             <div className="flex h-full min-w-max items-start gap-3 md:grid md:min-w-0" style={gridStyle}>
               {COLUMNS.map((col) => (

@@ -105,7 +105,9 @@
     work done against scope, reconstructed from each issue's status history.
     Leads with the work remaining and how far scope has moved.
   - **Velocity** (Scrum): committed against completed work per sprint. Leads
-    with the average and how much of the commitment was delivered.
+    with the average and how much of the commitment was delivered. Completing a
+    sprint records what it left unfinished, so moving that work on, or finishing
+    it later, doesn't change the sprint's numbers.
   - **Cumulative flow**: work in each workflow status over 14, 30 or 90 days.
     Leads with the average lead time, beside throughput and work in progress.
   - **Distribution**: issues or points by status, assignee, type or priority.
@@ -117,6 +119,10 @@
   its issues' progress, with a today line and a hover card. Expand an epic to
   see its issues on the timeline. Epics missing either date are listed
   separately rather than silently dropped.
+- ⚡ **Live updates**: the board, the backlog, the Issues page and an open issue
+  change as other people (and Claude) change them. A refresh waits while you
+  drag, save or type, and if someone edits the same title or description as
+  you, you're told and your text is kept.
 - 🚀 **Releases**: versions in a table (status, release date, progress), with
   each version's issues a click away. Release, edit, archive and delete from
   the version's menu, and generate release notes.
@@ -198,7 +204,8 @@
   - Repeated wrong passwords lock that account's sign-in for 15 minutes, and
     instance administrators can turn off account creation from the sign-in page.
   - Anyone can change their password or sign out their other sessions from the
-    account menu (**Password & sessions**); either ends every other session.
+    account menu (**Password & sessions**); either ends every other session, and
+    revokes your access tokens too unless you untick it.
   - Per-project roles (**Administrator**, **Member**, **Viewer**) enforced on the
     server, not just in the UI.
   - Optional **public projects**: a project can grant read-only access to
@@ -481,11 +488,11 @@ has the least open work."*
 | Tool | What it does |
 | --- | --- |
 | `list_projects` | The projects you can see. |
-| `get_project` | Who is on a project and how much open work each has, its statuses, sprints and versions. |
+| `get_project` | Who is on a project and how much open work each has, its statuses, sprints, versions and custom fields. |
 | `search_issues` | Find issues with TQL. |
 | `get_issue` | One issue in full, with its latest comments. |
 | `assign_issues` | Assign up to 50 issues to someone, or unassign them. |
-| `create_issue` | Create an issue. |
+| `create_issue` | Create an issue, with its custom fields. Required ones must be given. |
 | `update_issue` | Change its fields, including status, sprint and dates. |
 | `add_comment` | Comment on it. |
 
@@ -493,6 +500,23 @@ The last four need a read and write token. Claude acts as the token's owner: it
 has the same permissions, follows the project's workflow, and sends the same
 notifications and webhooks. It can't delete anything. Revoke the token to cut
 it off.
+
+## ⬆️ Upgrading to 0.45.0
+
+The database is updated on startup; there's nothing to run. Three things behave
+differently:
+
+- **Webhook filters that aren't understood stop sending.** A mistyped filter
+  used to match every event. It now matches none, and the project's **Webhooks**
+  settings show a warning beneath it until it's fixed.
+- **Sprints completed before the upgrade are marked in the reports.** What they
+  left unfinished was never recorded, so only what they finished is shown.
+- **Required custom fields are required everywhere**, Claude and the one-line
+  create forms included, and can't be emptied afterwards.
+
+Behind a reverse proxy, live updates need `/api/live` passed through without
+buffering and with a read timeout above 30 seconds. nginx's defaults work.
+Without them nothing breaks: pages refresh when you return to the tab.
 
 ## ⬆️ Webhook headers
 

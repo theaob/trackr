@@ -1,8 +1,10 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { VersionStatus } from "@/types";
 import { revalidatePath } from "next/cache";
+import type { Prisma } from "@prisma/client";
 import { triggerWebhooks } from "@/lib/webhookEvents";
 import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
 import {
@@ -13,7 +15,22 @@ import {
 } from "@/lib/auth/guards";
 import { getDoneStatusNames, getStatusCategoryMap } from "@/lib/workflow";
 import { computeVersionStats } from "@/lib/versionStats";
+import { logFieldChanges } from "@/lib/fieldHistory";
 import { compareIssueKeys } from "@/lib/issueKeys";
+
+/** Put every issue matching `where` in a version (or none), recording each change. */
+async function setVersionOf(where: Prisma.IssueWhereInput, versionId: string | null, userId: string) {
+  await prisma.$transaction(async (tx) => {
+    const issues = await tx.issue.findMany({ where, select: { id: true, versionId: true } });
+    const changing = issues.filter((i) => i.versionId !== versionId);
+    await tx.issue.updateMany({ where: { id: { in: changing.map((i) => i.id) } }, data: { versionId } });
+    await logFieldChanges(
+      changing.map((i) => ({ issueId: i.id, before: i, after: { versionId } })),
+      userId,
+      tx
+    );
+  });
+}
 
 export async function getProjectVersions(projectId: string) {
   try {
@@ -95,15 +112,7 @@ export async function createVersion(data: {
     });
 
     if (data.issueIds && data.issueIds.length > 0) {
-      await prisma.issue.updateMany({
-        where: {
-          id: { in: data.issueIds },
-          projectId: data.projectId,
-        },
-        data: {
-          versionId: version.id,
-        },
-      });
+      await setVersionOf({ id: { in: data.issueIds }, projectId: data.projectId }, version.id, user.id);
     }
 
     try {
@@ -179,27 +188,11 @@ export async function updateVersion(
 
     if (data.issueIds !== undefined) {
       // Unassign issues that were previously in this version but not in new list
-      await prisma.issue.updateMany({
-        where: {
-          versionId: id,
-          id: { notIn: data.issueIds },
-        },
-        data: {
-          versionId: null,
-        },
-      });
+      await setVersionOf({ versionId: id, id: { notIn: data.issueIds } }, null, user.id);
 
       // Assign newly selected issues
       if (data.issueIds.length > 0) {
-        await prisma.issue.updateMany({
-          where: {
-            id: { in: data.issueIds },
-            projectId: existing.projectId,
-          },
-          data: {
-            versionId: id,
-          },
-        });
+        await setVersionOf({ id: { in: data.issueIds }, projectId: existing.projectId }, id, user.id);
       }
     }
 
@@ -288,7 +281,7 @@ export async function getReleaseEligibleIssues(projectId: string, currentVersion
 export async function addIssuesToVersion(versionId: string, issueIds: string[]) {
   try {
     const projectId = await projectIdForVersion(versionId);
-    await requireProjectPermission(projectId, "MANAGE_VERSIONS");
+    const { user } = await requireProjectPermission(projectId, "MANAGE_VERSIONS");
 
     const project = await prisma.project.findUnique({
       where: { id: projectId },
@@ -297,15 +290,8 @@ export async function addIssuesToVersion(versionId: string, issueIds: string[]) 
     if (!project) throw new Error("Project not found");
 
     if (issueIds.length > 0) {
-      await prisma.issue.updateMany({
-        where: {
-          id: { in: issueIds },
-          projectId,
-        },
-        data: {
-          versionId,
-        },
-      });
+      await setVersionOf({ id: { in: issueIds }, projectId }, versionId, user.id);
+      publishChange(projectId);
     }
 
     try {
@@ -346,14 +332,12 @@ export async function removeIssueFromVersion(issueId: string) {
     });
     if (!issue) throw new Error("Issue not found");
 
-    await requireProjectPermission(issue.projectId, "MANAGE_VERSIONS");
+    const { user } = await requireProjectPermission(issue.projectId, "MANAGE_VERSIONS");
 
     const previousVersionId = issue.versionId;
 
-    await prisma.issue.update({
-      where: { id: issueId },
-      data: { versionId: null },
-    });
+    await setVersionOf({ id: issueId }, null, user.id);
+    publishChange(issue.projectId);
 
     try {
       revalidatePath(`/projects/${issue.project.key}/releases`);
@@ -450,15 +434,7 @@ export async function releaseVersion(
     // Move unresolved issues if specified
     if (data.moveUnresolvedToVersionId !== undefined) {
       const doneNames = await getDoneStatusNames(projectId);
-      await prisma.issue.updateMany({
-        where: {
-          versionId: id,
-          status: { notIn: doneNames },
-        },
-        data: {
-          versionId: data.moveUnresolvedToVersionId || null,
-        },
-      });
+      await setVersionOf({ versionId: id, status: { notIn: doneNames } }, data.moveUnresolvedToVersionId || null, user.id);
     }
 
     const updated = await prisma.version.update({
@@ -529,6 +505,7 @@ export async function deleteVersion(id: string) {
     });
     if (!existing) throw new Error("Version not found");
 
+    await setVersionOf({ versionId: id }, null, user.id);
     await prisma.version.delete({ where: { id } });
 
     try {

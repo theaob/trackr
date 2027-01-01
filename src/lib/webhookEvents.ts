@@ -1,12 +1,12 @@
 import crypto from "crypto";
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { WebhookActor, WebhookChangelogItem, WebhookEvent, WebhookPayload } from "@/types";
 import { getCurrentUser } from "@/lib/auth/session";
 import { checkWebhookUrl } from "@/lib/webhookUrl";
 import { postWebhook } from "@/lib/webhookDelivery";
 import { webhookHeaders } from "@/lib/webhookHeaders";
-import { TQLParser } from "@/lib/tql/parser";
-import { TQLCompiler } from "@/lib/tql/compiler";
+import { prepareTql } from "@/lib/tql/prepare";
 
 /**
  * Sending webhook events.
@@ -155,15 +155,16 @@ async function matchesJqlFilter(
   }
 
   try {
-    const parsed = TQLParser.parse(jqlFilter.trim());
-    if (!parsed.success) {
-      console.warn("Invalid TQL filter in webhook:", parsed.error.message);
+    // Evaluated in the issue's own project: an instance-wide webhook has none.
+    const issue = await prisma.issue.findUnique({ where: { id: issueId }, select: { projectId: true } });
+    if (!issue) return true;
+    const compiled = await prepareTql(jqlFilter, { projectIds: [issue.projectId] });
+    if (!compiled.ok) {
+      // Settings shows a warning on such a webhook. Sending everything instead
+      // would pass on issues the filter was written to keep back.
+      console.warn("A webhook's TQL filter isn't understood, so nothing is sent:", compiled.error);
       return false;
     }
-    const compiler = new TQLCompiler({
-      accessibleProjectIds: projectId ? [projectId] : undefined,
-    });
-    const compiled = compiler.compile(parsed.query);
 
     const match = await prisma.issue.findFirst({
       where: {
@@ -195,6 +196,7 @@ export async function triggerWebhooks(
   projectId?: string | null,
   options?: TriggerWebhookOptions
 ) {
+  if (projectId) publishChange(projectId);
   try {
     const where: any = {
       enabled: true,

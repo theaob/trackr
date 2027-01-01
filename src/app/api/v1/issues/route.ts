@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateBearer } from "@/lib/auth/bearer";
 import { accessibleProjectIds, teamProjectIds } from "@/lib/auth/guards";
 import prisma from "@/lib/db";
-import { TQLParser } from "@/lib/tql/parser";
-import { TQLCompiler } from "@/lib/tql/compiler";
+import { prepareTql } from "@/lib/tql/prepare";
 
 export const dynamic = "force-dynamic";
 
@@ -43,34 +42,14 @@ export async function GET(request: NextRequest) {
   let orderBy: any = { createdAt: "desc" };
 
   if (tqlParam && tqlParam.trim()) {
-    const parseRes = TQLParser.parse(tqlParam);
-    if (!parseRes.success) {
-      return NextResponse.json(
-        { error: `TQL Syntax Error: ${parseRes.error.message}`, details: parseRes.error },
-        { status: 400 }
-      );
-    }
-
-    const [activeSprints, unreleasedVersions] = await Promise.all([
-      prisma.sprint.findMany({
-        where: { projectId: { in: allowedProjectIds }, status: "ACTIVE" },
-        select: { id: true },
-      }),
-      prisma.version.findMany({
-        where: { projectId: { in: allowedProjectIds }, status: "UNRELEASED" },
-        select: { id: true },
-      }),
-    ]);
-
-    const compiler = new TQLCompiler({
-      currentUserId: auth.user.id,
-      accessibleProjectIds: allowedProjectIds,
+    const compiled = await prepareTql(tqlParam, {
+      projectIds: allowedProjectIds,
+      userId: auth.user.id,
       emailMatchProjectIds: Array.from(await teamProjectIds(auth.user.id)),
-      activeSprintIds: activeSprints.map((s) => s.id),
-      unreleasedVersionIds: unreleasedVersions.map((v) => v.id),
     });
-
-    const compiled = compiler.compile(parseRes.query);
+    if (!compiled.ok) {
+      return NextResponse.json({ error: `TQL error: ${compiled.error}` }, { status: 400 });
+    }
     where = compiled.where;
     if (compiled.orderBy.length > 0) {
       orderBy = compiled.orderBy;

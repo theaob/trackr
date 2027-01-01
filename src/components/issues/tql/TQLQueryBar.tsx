@@ -5,7 +5,7 @@ import { Search, Check, AlertCircle, Code2, HelpCircle, X, Sparkles, Filter } fr
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { cn } from "@/components/ui/cn";
-import { TQLParser } from "@/lib/tql/parser";
+import { checkTql } from "@/lib/tql/unsupported";
 import { getTQLCompletions, TQLSuggestion, TQLAutocompleteContext } from "@/lib/tql/autocomplete";
 import { Tooltip } from "@/components/ui/Popover";
 
@@ -34,9 +34,9 @@ export default function TQLQueryBar({
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  // Validate syntax in real-time
+  // Validated as you type
   const parseResult = useMemo(() => {
-    return TQLParser.parse(query);
+    return checkTql(query);
   }, [query]);
 
   // Compute completions
@@ -157,7 +157,7 @@ export default function TQLQueryBar({
             aria-expanded={open}
             aria-controls={open ? listboxId : undefined}
             aria-activedescendant={open ? `${listboxId}-${selectedIndex}` : undefined}
-            aria-invalid={!!query.trim() && !parseResult.success}
+            aria-invalid={!!query.trim() && !parseResult.ok}
             spellCheck={false}
             value={query}
             onChange={handleInputChange}
@@ -167,12 +167,12 @@ export default function TQLQueryBar({
             placeholder='e.g. status = "IN_PROGRESS" AND assignee = currentUser() ORDER BY updated DESC'
             className={cn(
               "h-8 w-full rounded-control border bg-surface pl-8 pr-40 font-mono text-xs text-ink placeholder:text-muted",
-              !query.trim() ? "border-subtle focus:border-accent" : parseResult.success ? "border-success focus:border-success" : "border-danger"
+              !query.trim() ? "border-subtle focus:border-accent" : parseResult.ok ? "border-success focus:border-success" : "border-danger"
             )}
           />
           <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
             {query.trim() &&
-              (parseResult.success ? (
+              (parseResult.ok ? (
                 <span className="hidden items-center gap-1 rounded-full bg-success-soft px-2 text-[11px] font-medium leading-5 text-success sm:inline-flex">
                   <Check className="h-3 w-3" aria-hidden="true" />
                   Valid TQL
@@ -208,7 +208,7 @@ export default function TQLQueryBar({
           </div>
         </div>
 
-        <Button variant="primary" size="sm" onClick={onSearch} disabled={isLoading || (!parseResult.success && !!query.trim())}>
+        <Button variant="primary" size="sm" onClick={onSearch} disabled={isLoading || (!parseResult.ok && !!query.trim())}>
           <Search className="h-3.5 w-3.5" aria-hidden="true" />
           Search
         </Button>
@@ -222,10 +222,10 @@ export default function TQLQueryBar({
         )}
       </div>
 
-      {!parseResult.success && query.trim() && (
+      {!parseResult.ok && query.trim() && (
         <p className="flex items-center gap-1.5 text-xs text-danger">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {parseResult.error.message}
+          {parseResult.error}
         </p>
       )}
 

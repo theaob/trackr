@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { revalidatePath } from "next/cache";
 import { triggerWebhooks } from "@/lib/webhookEvents";
 import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
@@ -18,6 +19,7 @@ import {
 } from "@/lib/workflow";
 import { planColumnOrder } from "@/lib/boardOrder";
 import { notifyStatusChange } from "@/lib/notify";
+import { logFieldChanges } from "@/lib/fieldHistory";
 
 
 /** Sprint issues per sprint, bounded so a large backlog cannot be loaded whole. */
@@ -56,7 +58,9 @@ function statusChangeEntries(
     }));
 }
 
-function revalidateProjectRoutes(projectKey: string) {
+/** Everything showing the project is out of date, in this browser and everyone else's. */
+function revalidateProjectRoutes(projectKey: string, projectId: string) {
+  publishChange(projectId);
   try {
     revalidatePath(`/projects/${projectKey}`);
     revalidatePath(`/projects/${projectKey}/board`);
@@ -76,7 +80,7 @@ export async function getSprintOptions(projectId: string) {
     await requireProjectAccess(projectId);
     return await prisma.sprint.findMany({
       where: { projectId, status: { not: "COMPLETED" } },
-      select: { id: true, name: true, status: true, projectId: true, startDate: true, endDate: true },
+      select: { id: true, name: true, goal: true, status: true, projectId: true, startDate: true, endDate: true },
       orderBy: { createdAt: "desc" },
     });
   } catch (error) {
@@ -134,16 +138,20 @@ export async function createSprint(projectId: string, name: string, goal?: strin
       return { success: false, error: "Kanban projects do not use sprints" };
     }
 
+    if (!name?.trim()) {
+      return { success: false, error: "Sprint name cannot be empty" };
+    }
+
     const sprint = await prisma.sprint.create({
       data: {
-        name,
+        name: name.trim(),
         goal: goal || null,
         status: "FUTURE",
         projectId,
       },
     });
 
-    revalidateProjectRoutes(project.key);
+    revalidateProjectRoutes(project.key, projectId);
     triggerWebhooks("sprint:created", sprint, projectId, {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
     });
@@ -203,7 +211,7 @@ export async function startSprint(
       },
     });
 
-    revalidateProjectRoutes(sprint.project.key);
+    revalidateProjectRoutes(sprint.project.key, sprint.projectId);
     triggerWebhooks("sprint:started", updated, sprint.projectId, {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
     });
@@ -255,10 +263,22 @@ export async function completeSprint(sprintId: string, moveToSprintId?: string |
     const moved = await prisma.$transaction(async (tx): Promise<MovedIssue[]> => {
       await tx.sprint.update({
         where: { id: sprintId },
-        data: { status: "COMPLETED" },
+        data: { status: "COMPLETED", completedAt: new Date() },
       });
 
       const unfinished = { sprintId, status: { notIn: doneNames } };
+      const moving = await tx.issue.findMany({
+        where: unfinished,
+        select: { ...MOVED_ISSUE_SELECT, storyPoints: true },
+      });
+      await tx.sprintUnfinishedIssue.createMany({
+        data: moving.map((i) => ({ sprintId, issueId: i.id, storyPoints: i.storyPoints, status: i.status })),
+      });
+      await logFieldChanges(
+        moving.map((i) => ({ issueId: i.id, before: { sprintId }, after: { sprintId: moveToSprintId ?? null } })),
+        user.id,
+        tx
+      );
       if (moveToSprintId) {
         await tx.issue.updateMany({ where: unfinished, data: { sprintId: moveToSprintId } });
         return [];
@@ -266,7 +286,6 @@ export async function completeSprint(sprintId: string, moveToSprintId?: string |
 
       // Back to the backlog, which means the backlog status too -- otherwise
       // the issues reappear on the board with no sprint.
-      const moving = await tx.issue.findMany({ where: unfinished, select: MOVED_ISSUE_SELECT });
       await tx.issue.updateMany({
         where: { id: { in: moving.map((i) => i.id) } },
         data: { sprintId: null, status: backlogStatusName! },
@@ -279,7 +298,7 @@ export async function completeSprint(sprintId: string, moveToSprintId?: string |
 
     if (backlogStatusName) await notifyMoved(moved, backlogStatusName, sprint.project.key, user.id);
 
-    revalidateProjectRoutes(sprint.project.key);
+    revalidateProjectRoutes(sprint.project.key, sprint.projectId);
     triggerWebhooks(
       "sprint:completed",
       { id: sprint.id, name: sprint.name, projectId: sprint.projectId },
@@ -389,6 +408,7 @@ export async function moveIssueToSprint(
       });
     }
 
+    await logFieldChanges([{ issueId, before: issue, after: { sprintId } }], user.id);
     if (statusChanged) {
       await prisma.activityLog.createMany({
         data: statusChangeEntries([issue], newStatus, user.id),
@@ -396,7 +416,7 @@ export async function moveIssueToSprint(
       await notifyMoved([issue], newStatus, issue.project.key, user.id);
     }
 
-    revalidateProjectRoutes(issue.project.key);
+    revalidateProjectRoutes(issue.project.key, issue.projectId);
 
     if (statusChanged || sprintChanged) {
       triggerWebhooks(
@@ -468,7 +488,7 @@ export async function updateSprint(
       include: { project: true },
     });
 
-    revalidateProjectRoutes(sprint.project.key);
+    revalidateProjectRoutes(sprint.project.key, sprint.projectId);
     triggerWebhooks("sprint:updated", updated, sprint.projectId, {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
     });
@@ -525,6 +545,12 @@ export async function deleteSprint(sprintId: string) {
       await tx.activityLog.createMany({
         data: statusChangeEntries(unfinished, backlogStatusName, user.id),
       });
+      const leaving = await tx.issue.findMany({ where: { OR: [{ sprintId }, { id: { in: unfinished.map((i) => i.id) } }] }, select: { id: true } });
+      await logFieldChanges(
+        leaving.map((i) => ({ issueId: i.id, before: { sprintId }, after: { sprintId: null } })),
+        user.id,
+        tx
+      );
       await tx.issue.updateMany({ where: { sprintId }, data: { sprintId: null } });
       await tx.sprint.delete({ where: { id: sprintId } });
       return unfinished;
@@ -532,7 +558,7 @@ export async function deleteSprint(sprintId: string) {
 
     await notifyMoved(moved, backlogStatusName, sprint.project.key, user.id);
 
-    revalidateProjectRoutes(sprint.project.key);
+    revalidateProjectRoutes(sprint.project.key, sprint.project.id);
     triggerWebhooks(
       "sprint:deleted",
       { id: sprint.id, name: sprint.name, projectId },

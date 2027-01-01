@@ -14,7 +14,8 @@ export type TQLOperator =
 
 export type TQLValue =
   | { type: "STRING"; value: string }
-  | { type: "NUMBER"; value: number }
+  // `raw` is how it was typed, when that differs: a version called 1.0.
+  | { type: "NUMBER"; value: number; raw?: string }
   | { type: "FUNCTION"; name: string; args: TQLValue[] }
   | { type: "LIST"; values: TQLValue[] }
   | { type: "EMPTY" };

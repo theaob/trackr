@@ -18,6 +18,19 @@ export interface TQLCompilerContext {
    * filters that aren't run on a user's behalf (webhooks).
    */
   emailMatchProjectIds?: string[];
+  /**
+   * Which statuses count as to do, in progress and done, per group of projects
+   * that share the same workflow categories. Without it, the built-in status
+   * names are assumed.
+   */
+  statusCategories?: StatusCategoryGroup[];
+}
+
+export type TQLStatusCategory = "TODO" | "IN_PROGRESS" | "DONE";
+
+export interface StatusCategoryGroup {
+  projectIds: string[];
+  statuses: Record<TQLStatusCategory, string[]>;
 }
 
 export interface TQLCompiledQuery {
@@ -26,6 +39,14 @@ export interface TQLCompiledQuery {
 }
 
 const PRIORITY_ORDER = ["LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHEST"];
+const TYPES = ["EPIC", "STORY", "TASK", "BUG", "SUBTASK"];
+
+/** Status names assumed when the projects' own workflows aren't given. */
+const ASSUMED_CATEGORIES: Record<TQLStatusCategory, string[]> = {
+  TODO: ["TODO", "Backlog", "To Do", "Open"],
+  IN_PROGRESS: ["IN_PROGRESS", "In Progress", "In Review", "Review"],
+  DONE: ["DONE", "Done", "Closed", "Resolved"],
+};
 
 export class TQLCompiler {
   private context: TQLCompilerContext;
@@ -107,36 +128,21 @@ export class TQLCompiler {
 
     // 1. PROJECT
     if (field === "project" || field === "projectkey") {
-      const strValues = this.extractStrings(val).map((s) => s.toUpperCase());
-      if (op === "=" || op === "IN") {
-        if (strValues.length === 1) {
-          return {
-            project: {
-              OR: [{ key: strValues[0] }, { name: strValues[0] }],
-            },
-          };
-        }
-        return {
-          project: {
-            OR: [
-              { key: { in: strValues } },
-              { name: { in: strValues } },
-            ],
-          },
-        };
-      }
-      if (op === "!=" || op === "NOT IN") {
-        return {
-          project: {
-            key: { notIn: strValues },
-          },
-        };
-      }
+      const names = this.extractStrings(val);
+      if (names.length === 0) return {};
+      // Keys are upper case; names are as people typed them.
+      const keys = names.map((s) => s.toUpperCase());
+      const project = {
+        OR: names.length === 1 ? [{ key: keys[0] }, { name: names[0] }] : [{ key: { in: keys } }, { name: { in: names } }],
+      };
+      if (op === "=" || op === "IN") return { project };
+      if (op === "!=" || op === "NOT IN") return { NOT: { project } };
     }
 
     // 2. ISSUE KEY / ID
     if (field === "key" || field === "issuekey" || field === "id") {
       const strValues = this.extractStrings(val).map((s) => s.toUpperCase());
+      if (strValues.length === 0) return {};
       if (op === "=" || op === "IN") {
         return strValues.length === 1 ? { key: strValues[0] } : { key: { in: strValues } };
       }
@@ -148,6 +154,7 @@ export class TQLCompiler {
     // 3. ISSUE TYPE
     if (field === "type" || field === "issuetype") {
       const strValues = this.extractStrings(val).map((s) => s.toUpperCase());
+      if (strValues.length === 0 || !strValues.every((t) => TYPES.includes(t))) return {};
       if (op === "=" || op === "IN") {
         return strValues.length === 1 ? { type: strValues[0] } : { type: { in: strValues } };
       }
@@ -159,6 +166,7 @@ export class TQLCompiler {
     // 4. STATUS
     if (field === "status") {
       const strValues = this.extractStrings(val);
+      if (strValues.length === 0) return {};
       if (op === "=" || op === "IN") {
         return strValues.length === 1 ? { status: strValues[0] } : { status: { in: strValues } };
       }
@@ -169,33 +177,14 @@ export class TQLCompiler {
 
     // 5. STATUS CATEGORY
     if (field === "statuscategory" || field === "category") {
-      const rawValues = this.extractStrings(val).map((s) => {
-        const u = s.toUpperCase().replace(/\s+/g, "_");
-        if (u === "TO_DO") return "TODO";
-        return u;
+      const categories = this.extractStrings(val).map((s) => {
+        const u = s.toUpperCase().replace(/[\s-]+/g, "_");
+        return u === "TO_DO" ? "TODO" : u;
       });
-      // In Tamam, WorkflowStatusCategory is TODO, IN_PROGRESS, DONE
-      // We can map default names
-      const categoryToStatuses: Record<string, string[]> = {
-        TODO: ["TODO", "Backlog", "To Do", "Open"],
-        IN_PROGRESS: ["IN_PROGRESS", "In Progress", "In Review", "Review"],
-        DONE: ["DONE", "Done", "Closed", "Resolved"],
-      };
-
-      let statuses: string[] = [];
-      for (const cat of rawValues) {
-        if (categoryToStatuses[cat]) {
-          statuses.push(...categoryToStatuses[cat]);
-        }
-      }
-      if (statuses.length === 0) statuses = rawValues;
-
-      if (op === "=" || op === "IN") {
-        return { status: { in: statuses } };
-      }
-      if (op === "!=" || op === "NOT IN") {
-        return { status: { notIn: statuses } };
-      }
+      if (categories.length === 0 || !categories.every((c) => c in ASSUMED_CATEGORIES)) return {};
+      const condition = this.inCategories(categories as TQLStatusCategory[]);
+      if (op === "=" || op === "IN") return condition;
+      if (op === "!=" || op === "NOT IN") return { NOT: condition };
     }
 
     // 6. PRIORITY
@@ -219,6 +208,7 @@ export class TQLCompiler {
         }
       }
       const strValues = this.extractStrings(val).map((s) => s.toUpperCase());
+      if (strValues.length === 0 || !strValues.every((p) => PRIORITY_ORDER.includes(p))) return {};
       if (op === "=" || op === "IN") {
         return strValues.length === 1 ? { priority: strValues[0] } : { priority: { in: strValues } };
       }
@@ -227,91 +217,9 @@ export class TQLCompiler {
       }
     }
 
-    // 7. ASSIGNEE
-    if (field === "assignee") {
-      if (op === "IS NOT EMPTY") {
-        return { assigneeId: { not: null } };
-      }
-      if (op === "IS EMPTY" || val.type === "EMPTY") {
-        return { assigneeId: null };
-      }
-
-      // Check for currentUser()
-      if (val.type === "FUNCTION" && val.name.toLowerCase() === "currentuser") {
-        const uid = this.context.currentUserId;
-        if (op === "=") return { assigneeId: uid || "__NO_MATCH__" };
-        if (op === "!=") return { assigneeId: { not: uid || "__NO_MATCH__" } };
-      }
-
-      const strValues = this.extractStrings(val);
-      if (op === "=" || op === "IN") {
-        if (strValues.length === 1) {
-          const v = strValues[0];
-          return {
-            OR: [
-              { assignee: { id: v } },
-              { assignee: { name: { contains: v } } },
-              this.whereEmailMayMatch({ assignee: { email: v } }),
-            ],
-          };
-        }
-        return {
-          OR: [
-            { assignee: { id: { in: strValues } } },
-            this.whereEmailMayMatch({ assignee: { email: { in: strValues } } }),
-          ],
-        };
-      }
-      if (op === "!=" || op === "NOT IN") {
-        return {
-          assignee: {
-            id: { notIn: strValues },
-          },
-        };
-      }
-    }
-
-    // 8. REPORTER
-    if (field === "reporter") {
-      if (op === "IS NOT EMPTY") {
-        return { reporterId: { not: null } };
-      }
-      if (op === "IS EMPTY" || val.type === "EMPTY") {
-        return { reporterId: null };
-      }
-
-      if (val.type === "FUNCTION" && val.name.toLowerCase() === "currentuser") {
-        const uid = this.context.currentUserId;
-        if (op === "=") return { reporterId: uid || "__NO_MATCH__" };
-        if (op === "!=") return { reporterId: { not: uid || "__NO_MATCH__" } };
-      }
-
-      const strValues = this.extractStrings(val);
-      if (op === "=" || op === "IN") {
-        if (strValues.length === 1) {
-          const v = strValues[0];
-          return {
-            OR: [
-              { reporter: { id: v } },
-              { reporter: { name: { contains: v } } },
-              this.whereEmailMayMatch({ reporter: { email: v } }),
-            ],
-          };
-        }
-        return {
-          OR: [
-            { reporter: { id: { in: strValues } } },
-            this.whereEmailMayMatch({ reporter: { email: { in: strValues } } }),
-          ],
-        };
-      }
-      if (op === "!=" || op === "NOT IN") {
-        return {
-          reporter: {
-            id: { notIn: strValues },
-          },
-        };
-      }
+    // 7-8. ASSIGNEE / REPORTER
+    if (field === "assignee" || field === "reporter") {
+      return this.compilePerson(field, op, val);
     }
 
     // 9. SPRINT
@@ -323,36 +231,7 @@ export class TQLCompiler {
         return { sprintId: null };
       }
 
-      // Check openSprints() or activeSprint()
-      const isOpenSprintsFunc = (v: TQLValue) =>
-        v.type === "FUNCTION" &&
-        (v.name.toLowerCase() === "opensprints" || v.name.toLowerCase() === "activesprint");
-
-      if (isOpenSprintsFunc(val) || (val.type === "LIST" && val.values.some(isOpenSprintsFunc))) {
-        const sprintIds = this.context.activeSprintIds || [];
-        if (op === "=" || op === "IN") {
-          return { sprintId: { in: sprintIds } };
-        }
-        if (op === "!=" || op === "NOT IN") {
-          return { sprintId: { notIn: sprintIds } };
-        }
-      }
-
-      const strValues = this.extractStrings(val);
-      if (op === "=" || op === "IN") {
-        return {
-          sprint: {
-            OR: [{ id: { in: strValues } }, { name: { in: strValues } }],
-          },
-        };
-      }
-      if (op === "!=" || op === "NOT IN") {
-        return {
-          sprint: {
-            name: { notIn: strValues },
-          },
-        };
-      }
+      return this.compileNamed("sprint", op, val, ["opensprints", "activesprint"], this.context.activeSprintIds);
     }
 
     // 10. VERSION / FIXVERSION
@@ -364,30 +243,7 @@ export class TQLCompiler {
         return { versionId: null };
       }
 
-      const isUnreleasedFunc = (v: TQLValue) =>
-        v.type === "FUNCTION" && v.name.toLowerCase() === "unreleasedversions";
-
-      if (isUnreleasedFunc(val) || (val.type === "LIST" && val.values.some(isUnreleasedFunc))) {
-        const vids = this.context.unreleasedVersionIds || [];
-        if (op === "=" || op === "IN") return { versionId: { in: vids } };
-        if (op === "!=" || op === "NOT IN") return { versionId: { notIn: vids } };
-      }
-
-      const strValues = this.extractStrings(val);
-      if (op === "=" || op === "IN") {
-        return {
-          version: {
-            OR: [{ id: { in: strValues } }, { name: { in: strValues } }],
-          },
-        };
-      }
-      if (op === "!=" || op === "NOT IN") {
-        return {
-          version: {
-            name: { notIn: strValues },
-          },
-        };
-      }
+      return this.compileNamed("version", op, val, ["unreleasedversions"], this.context.unreleasedVersionIds);
     }
 
     // 11. PARENT / EPIC
@@ -398,12 +254,10 @@ export class TQLCompiler {
       if (op === "IS EMPTY" || val.type === "EMPTY") {
         return { parentId: null };
       }
-      const strValues = this.extractStrings(val).map((s) => s.toUpperCase());
-      return {
-        parent: {
-          key: { in: strValues },
-        },
-      };
+      const parent = { key: { in: this.extractStrings(val).map((s) => s.toUpperCase()) } };
+      if (parent.key.in.length === 0) return {};
+      if (op === "=" || op === "IN") return { parent };
+      if (op === "!=" || op === "NOT IN") return { AND: [{ parentId: { not: null } }, { NOT: { parent } }] };
     }
 
     // 12. LABELS / LABEL
@@ -415,6 +269,7 @@ export class TQLCompiler {
         return { labels: { none: {} } };
       }
       const strValues = this.extractStrings(val);
+      if (strValues.length === 0) return {};
       if (op === "=" || op === "IN") {
         return {
           labels: {
@@ -448,6 +303,7 @@ export class TQLCompiler {
         return { components: { none: {} } };
       }
       const strValues = this.extractStrings(val);
+      if (strValues.length === 0) return {};
       if (op === "=" || op === "IN") {
         return {
           components: {
@@ -541,11 +397,76 @@ export class TQLCompiler {
             { description: { contains: str } },
           ],
         };
-        return op === "!~" ? { NOT: textWhere } : textWhere;
+        if (op === "~" || op === "=") return textWhere;
+        if (op === "!~" || op === "!=") return { NOT: textWhere };
       }
     }
 
-    // Default fallback: match key or title
+    // Nothing here understands it. unsupportedTqlParts() reports these, so a
+    // query with a mistyped field is refused instead of matching everything.
+    return {};
+  }
+
+  /** Issues whose status is in one of these categories, in their own project's workflow. */
+  private inCategories(categories: TQLStatusCategory[]): Record<string, any> {
+    const namesIn = (statuses: Record<TQLStatusCategory, string[]>) => categories.flatMap((c) => statuses[c]);
+    const groups = this.context.statusCategories;
+    if (!groups) return { status: { in: namesIn(ASSUMED_CATEGORIES) } };
+    return {
+      OR: groups.map((g) => ({ projectId: { in: g.projectIds }, status: { in: namesIn(g.statuses) } })),
+    };
+  }
+
+  /** Assignee and reporter: an id, a name (or part of one), an email, or currentUser(). */
+  private compilePerson(field: "assignee" | "reporter", op: TQLPredicateNode["operator"], val: TQLValue): any {
+    const idField = `${field}Id`;
+    if (op === "IS NOT EMPTY" || (op === "!=" && val.type === "EMPTY")) return { [idField]: { not: null } };
+    if (op === "IS EMPTY" || val.type === "EMPTY") return { [idField]: null };
+
+    const conditions: Record<string, any>[] = [];
+    for (const v of val.type === "LIST" ? val.values : [val]) {
+      const text = this.extractStrings(v)[0];
+      if (v.type === "EMPTY") conditions.push({ [idField]: null });
+      else if (v.type === "FUNCTION" && v.name.toLowerCase() === "currentuser") {
+        conditions.push({ [idField]: this.context.currentUserId || "__NO_MATCH__" });
+      } else if (text) {
+        conditions.push({
+          OR: [
+            { [field]: { id: text } },
+            { [field]: { name: { contains: text } } },
+            this.whereEmailMayMatch({ [field]: { email: text } }),
+          ],
+        });
+      } else return {};
+    }
+    if (conditions.length === 0) return {};
+
+    const matches = conditions.length === 1 ? conditions[0] : { OR: conditions };
+    if (op === "=" || op === "IN") return matches;
+    // Like every other "not", someone has to be set for it to differ.
+    if (op === "!=" || op === "NOT IN") return { AND: [{ [idField]: { not: null } }, { NOT: matches }] };
+    return {};
+  }
+
+  /** Sprint and version: names or ids, or a function standing for a set of them. */
+  private compileNamed(
+    field: "sprint" | "version",
+    op: TQLPredicateNode["operator"],
+    val: TQLValue,
+    functions: string[],
+    functionIds: string[] = []
+  ): any {
+    const values = val.type === "LIST" ? val.values : [val];
+    const names = this.extractStrings({ type: "LIST", values });
+    const called = values.filter((v) => v.type === "FUNCTION" && functions.includes(v.name.toLowerCase())).length;
+    if (values.length === 0 || names.length + called < values.length) return {};
+
+    const idField = `${field}Id`;
+    const ids = { [idField]: { in: functionIds } };
+    const named = { [field]: { OR: [{ id: { in: names } }, { name: { in: names } }] } };
+    const matches = !called ? named : !names.length ? ids : { OR: [ids, named] };
+    if (op === "=" || op === "IN") return matches;
+    if (op === "!=" || op === "NOT IN") return { AND: [{ [idField]: { not: null } }, { NOT: matches }] };
     return {};
   }
 
@@ -581,17 +502,16 @@ export class TQLCompiler {
     }
   }
 
+  /** The text values, leaving out functions and EMPTY. A number reads as it was typed. */
   private extractStrings(val: TQLValue): string[] {
     if (val.type === "STRING") return [val.value];
-    if (val.type === "LIST") {
-      return val.values.map((v) => (v.type === "STRING" ? v.value : String(v)));
-    }
+    if (val.type === "NUMBER") return [val.raw ?? String(val.value)];
+    if (val.type === "LIST") return val.values.flatMap((v) => this.extractStrings(v));
     return [];
   }
 
   private extractSingleString(val: TQLValue): string | null {
-    if (val.type === "STRING") return val.value;
-    return null;
+    return val.type === "STRING" || val.type === "NUMBER" ? this.extractStrings(val)[0] : null;
   }
 
   private extractNumber(val: TQLValue): number | null {

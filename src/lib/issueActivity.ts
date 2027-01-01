@@ -111,6 +111,24 @@ export function describeActivity(
       };
     case "ASSIGNMENT_CHANGED":
       return { verb: "changed the assignee", from: log.oldValue ? person(log.oldValue) : null, to: person(log.newValue) };
+    case "TITLE_CHANGED":
+      return { verb: "changed the title", from: log.oldValue, to: log.newValue };
+    case "DESCRIPTION_CHANGED":
+      return { verb: "changed the description" };
+    case "TYPE_CHANGED":
+      return { verb: "changed the type", from: prettifyStatusName(log.oldValue), to: prettifyStatusName(log.newValue) };
+    case "POINTS_CHANGED":
+      return { verb: "changed the story points", from: log.oldValue ?? "None", to: log.newValue ?? "None" };
+    case "START_DATE_CHANGED":
+      return { verb: "changed the start date", from: log.oldValue ?? "None", to: log.newValue ?? "None" };
+    case "DUE_DATE_CHANGED":
+      return { verb: "changed the due date", from: log.oldValue ?? "None", to: log.newValue ?? "None" };
+    case "SPRINT_CHANGED":
+      return { verb: "changed the sprint", from: log.oldValue ?? "None", to: log.newValue ?? "None" };
+    case "VERSION_CHANGED":
+      return { verb: "changed the fix version", from: log.oldValue ?? "None", to: log.newValue ?? "None" };
+    case "PARENT_CHANGED":
+      return { verb: "changed the parent", from: log.oldValue ?? "None", to: log.newValue ?? "None" };
     case "COMMENTED":
       return { verb: log.newValue?.startsWith("Edited:") ? "edited a comment" : "commented" };
     case "MENTIONED":

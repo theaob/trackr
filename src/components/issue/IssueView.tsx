@@ -21,8 +21,10 @@ import { issueShortcutFor } from "@/lib/issueActivity";
 import IssueProperties, { type PickerName } from "./IssueProperties";
 import PropertyChips from "./PropertyChips";
 import IssueActivity from "./IssueActivity";
-import { useIssueData, type IssueContext } from "./useIssueData";
+import { type EditConflict, useIssueData, type IssueContext } from "./useIssueData";
 import { Tooltip } from "@/components/ui/Popover";
+import MarkdownContent from "@/components/common/MarkdownContent";
+import { HOLD_WHILE_TYPING } from "@/hooks/useLiveRefresh";
 
 export type IssueViewVariant = "panel" | "split" | "page";
 
@@ -88,6 +90,15 @@ function inOtherWidget(target: EventTarget | null, root: HTMLElement | null): bo
   return !!dialog && !!root && !dialog.contains(root);
 }
 
+function ConflictNotice({ message, children }: { message: string; children: React.ReactNode }) {
+  return (
+    <div role="alert" className="flex flex-col gap-2 rounded-control bg-warning-soft px-3 py-2 text-xs text-warning">
+      <p className="font-medium">{message}</p>
+      {children}
+    </div>
+  );
+}
+
 /**
  * One issue: its title and description, sub-issues, links, attachments and
  * activity, with its properties alongside. The same view appears in the side
@@ -125,13 +136,27 @@ export default function IssueView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  // Drafts follow the saved values, so an unrelated update doesn't wipe typing.
-  useEffect(() => setTitleDraft(issue.title), [issue.id, issue.title]);
-  useEffect(() => setDescription(issue.description ?? ""), [issue.id, issue.description]);
+  // Set while the title or description is being edited: the text it started
+  // from. Saved changes update a draft only when nobody is typing in it.
+  const titleFrom = useRef<string | null>(null);
+  const descriptionFrom = useRef<string | null>(null);
+  const [titleConflict, setTitleConflict] = useState<(EditConflict & { mine: string }) | null>(null);
+  const [descriptionConflict, setDescriptionConflict] = useState<EditConflict | null>(null);
+
   useEffect(() => {
+    titleFrom.current = null;
+    descriptionFrom.current = null;
+    setTitleConflict(null);
+    setDescriptionConflict(null);
     setEditingTitle(false);
     setOpenPicker(null);
   }, [issue.id]);
+  useEffect(() => {
+    if (titleFrom.current === null) setTitleDraft(issue.title);
+  }, [issue.id, issue.title]);
+  useEffect(() => {
+    if (descriptionFrom.current === null) setDescription(issue.description ?? "");
+  }, [issue.id, issue.description]);
 
   const openIssue = (keyOrId: string) => {
     if (onOpenIssue) onOpenIssue(keyOrId);
@@ -147,10 +172,54 @@ export default function IssueView({
     }
   };
 
-  const saveTitle = () => {
+  const startTitle = () => {
+    titleFrom.current = issue.title;
+    setTitleDraft(issue.title);
+    setTitleConflict(null);
+    setEditingTitle(true);
+  };
+  const stopTitle = () => {
+    titleFrom.current = null;
     setEditingTitle(false);
-    if (titleDraft.trim() && titleDraft.trim() !== issue.title) actions.setTitle(titleDraft);
-    else setTitleDraft(issue.title);
+    setTitleDraft(issue.title);
+  };
+  const saveTitle = async () => {
+    const from = titleFrom.current;
+    const mine = titleDraft.trim();
+    if (from === null) return;
+    stopTitle();
+    if (!mine || mine === from) return;
+    const result = await actions.setTitle(mine, from);
+    if (typeof result === "object") setTitleConflict({ ...result, mine });
+  };
+  const keepMyTitle = async () => {
+    if (!titleConflict) return;
+    const { mine, current } = titleConflict;
+    setTitleConflict(null);
+    const result = await actions.setTitle(mine, current);
+    if (typeof result === "object") setTitleConflict({ ...result, mine });
+  };
+
+  const stopDescription = () => {
+    descriptionFrom.current = null;
+    setDescriptionConflict(null);
+  };
+  const saveDescription = async () => {
+    const from = descriptionFrom.current ?? issue.description ?? "";
+    if (description === from) {
+      stopDescription();
+      setDescription(issue.description ?? "");
+      return true;
+    }
+    const result = await actions.setDescription(description, from);
+    if (typeof result === "object") {
+      // They've been told what's there now; saving again replaces it.
+      descriptionFrom.current = result.current;
+      setDescriptionConflict(result);
+    }
+    if (result !== "saved") return false;
+    stopDescription();
+    return true;
   };
 
   // A, S, P open the assignee, status and priority pickers; I assigns to you;
@@ -414,8 +483,7 @@ export default function IssueView({
                 } else if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
-                  setTitleDraft(issue.title);
-                  setEditingTitle(false);
+                  stopTitle();
                 }
               }}
               className="w-full resize-none rounded-control border border-accent bg-surface px-2 py-1 text-xl font-semibold leading-7 text-ink [field-sizing:content]"
@@ -423,7 +491,7 @@ export default function IssueView({
           ) : (
             <>
               <TitleTag
-                onClick={canEdit ? () => setEditingTitle(true) : undefined}
+                onClick={canEdit ? startTitle : undefined}
                 className={cn(
                   "min-w-0 flex-1 break-words rounded-control px-2 py-1 text-xl font-semibold leading-7 text-ink",
                   canEdit && "cursor-text hover:bg-surface-sunk"
@@ -436,13 +504,27 @@ export default function IssueView({
                   label="Edit title"
                   icon={<Pencil />}
                   size="sm"
-                  onClick={() => setEditingTitle(true)}
+                  onClick={startTitle}
                   className="mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
                 />
               )}
             </>
           )}
         </div>
+
+        {titleConflict && (
+          <ConflictNotice message={titleConflict.message}>
+            <p className="break-words">Yours: “{titleConflict.mine}”</p>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={keepMyTitle}>
+                Use mine
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setTitleConflict(null)}>
+                Keep theirs
+              </Button>
+            </div>
+          </ConflictNotice>
+        )}
 
         <div className={cn("grid grid-cols-1 gap-6", layout.grid)}>
           <div className="order-first md:hidden">
@@ -457,20 +539,41 @@ export default function IssueView({
           </div>
           <aside
             aria-label="Properties"
+            {...HOLD_WHILE_TYPING}
             className={cn("order-first border-b border-subtle pb-4", !allProperties && "max-md:hidden", layout.aside)}
           >
             <IssueProperties data={data} openPicker={openPicker} onOpenPickerChange={setOpenPicker} />
           </aside>
 
           <div className="flex min-w-0 flex-col gap-6">
+            {descriptionConflict && (
+              <ConflictNotice message={descriptionConflict.message}>
+                <p>Your text is still below. Saving it again replaces theirs; Cancel keeps theirs.</p>
+                <details>
+                  <summary className="cursor-pointer font-medium">What they wrote</summary>
+                  <div className="mt-2 max-h-64 overflow-y-auto rounded-control border border-subtle bg-surface p-3 text-ink">
+                    {descriptionConflict.current ? (
+                      <MarkdownContent text={descriptionConflict.current} users={data.users} />
+                    ) : (
+                      <span className="italic text-ink-2">They emptied it.</span>
+                    )}
+                  </div>
+                </details>
+              </ConflictNotice>
+            )}
             <IssueDescriptionEditor
+              key={issue.id}
               value={description}
               onChange={setDescription}
               users={data.users}
               mode="click-to-edit"
               canEdit={canEdit}
-              onSave={() => actions.setDescription(description)}
-              onCancel={() => setDescription(issue.description ?? "")}
+              onStartEditing={() => (descriptionFrom.current = issue.description ?? "")}
+              onSave={saveDescription}
+              onCancel={() => {
+                stopDescription();
+                setDescription(issue.description ?? "");
+              }}
               onImagePaste={actions.pasteImage}
               placeholder="Add details, steps or acceptance criteria…"
             />

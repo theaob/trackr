@@ -204,7 +204,8 @@ export default function PersonalAccessTokensModal({
       </>
     ),
     created: (
-      <Button variant="primary" onClick={finishCreated}>
+      // Keyed, or React turns Back into this button and fades between their colours.
+      <Button key="created" variant="primary" onClick={finishCreated}>
         I&apos;ve saved it
       </Button>
     ),

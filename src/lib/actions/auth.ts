@@ -212,7 +212,11 @@ async function instanceHasNoPasswords(): Promise<boolean> {
  * passwords count toward the same lockout as failed sign-ins, so a stolen
  * session can't be used to guess the password.
  */
-export async function changePassword(currentPassword: string, newPassword: string) {
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+  options: { revokeTokens?: boolean } = {}
+) {
   try {
     const sessionUser = await requireUser();
     const account = await prisma.user.findUniqueOrThrow({
@@ -247,23 +251,34 @@ export async function changePassword(currentPassword: string, newPassword: strin
       where: { id: account.id },
       data: { passwordHash: await hashPassword(newPassword), sessionVersion: { increment: 1 } },
     });
+    const revokedTokens = options.revokeTokens === true ? await revokeAllTokens(account.id) : 0;
     await startSession(account.id);
-    return { success: true as const };
+    return { success: true as const, revokedTokens };
   } catch (error) {
     return toActionError(error, "Failed to change password");
   }
 }
 
+/** Access tokens aren't sessions, so ending the sessions leaves them working unless asked. */
+async function revokeAllTokens(userId: string): Promise<number> {
+  const { count } = await prisma.personalAccessToken.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  return count;
+}
+
 /** End every session of the signed-in user except this one. */
-export async function signOutOtherSessions() {
+export async function signOutOtherSessions(options: { revokeTokens?: boolean } = {}) {
   try {
     const user = await requireUser();
     await prisma.user.update({
       where: { id: user.id },
       data: { sessionVersion: { increment: 1 } },
     });
+    const revokedTokens = options.revokeTokens === true ? await revokeAllTokens(user.id) : 0;
     await startSession(user.id);
-    return { success: true as const };
+    return { success: true as const, revokedTokens };
   } catch (error) {
     return toActionError(error, "Failed to sign out other sessions");
   }
@@ -356,19 +371,21 @@ export async function updateSsoConfig(data: {
     // settings form does not have to round-trip the value.
     if (data.clientSecret) update.clientSecret = data.clientSecret.trim();
 
-    await loadSsoConfig();
-    const updated = await prisma.ssoConfig.update({
-      where: { id: "default" },
-      data: update,
-    });
-
-    if (updated.enabled && !ssoHasVerificationKey(updated as any)) {
+    // Checked before saving: a refused change must leave nothing behind.
+    const current = await loadSsoConfig();
+    const next = { ...current, ...update };
+    if (next.enabled && !ssoHasVerificationKey(next as any)) {
       return {
         success: false,
         error:
           "SSO cannot be enabled without an X.509 signing certificate or a client secret to verify tokens with.",
       };
     }
+
+    const updated = await prisma.ssoConfig.update({
+      where: { id: "default" },
+      data: update,
+    });
 
     const { clientSecret, ...rest } = updated;
     return {

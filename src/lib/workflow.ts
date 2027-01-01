@@ -80,24 +80,26 @@ export async function seedDefaultWorkflow(client: WorkflowWriteClient, projectId
   return created;
 }
 
+// One at a time: a page asks for a project's statuses several ways at once, and
+// SQLite transactions that each read before writing lock each other out.
+let seeding: Promise<void> = Promise.resolve();
+
 /**
  * Give a project a workflow when it has none, so reads never see an empty
  * status list. Not a server action -- nothing reachable from a browser should
  * seed workflow data on a project it doesn't otherwise administer.
  */
 export async function ensureProjectWorkflowSeeded(projectId: string): Promise<void> {
+  const hasOne = async () => (await prisma.workflowStatus.count({ where: { projectId } })) > 0;
   try {
-    const count = await prisma.workflowStatus.count({ where: { projectId } });
-    if (count > 0) return;
-
-    await prisma.$transaction(async (tx) => {
-      // Re-check inside the transaction: SQLite serializes writers, but a
-      // concurrent caller could have already won between the count above and
-      // here.
-      const recheck = await tx.workflowStatus.count({ where: { projectId } });
-      if (recheck > 0) return;
-      await seedDefaultWorkflow(tx, projectId);
+    if (await hasOne()) return;
+    const mine = seeding.then(async () => {
+      // Whoever was ahead in the queue may have done it.
+      if (await hasOne()) return;
+      await prisma.$transaction((tx) => seedDefaultWorkflow(tx, projectId));
     });
+    seeding = mine.catch(() => {});
+    await mine;
   } catch (error) {
     console.error("Failed to seed default workflow:", error);
   }
@@ -126,7 +128,8 @@ function backfillUnsetStatusColors(): Promise<void> {
 
 /** A project's statuses, ordered for display, seeding the defaults first if needed. */
 export async function getWorkflowStatuses(projectId: string) {
-  await Promise.all([ensureProjectWorkflowSeeded(projectId), backfillUnsetStatusColors()]);
+  await ensureProjectWorkflowSeeded(projectId);
+  await backfillUnsetStatusColors();
   return prisma.workflowStatus.findMany({
     where: { projectId },
     orderBy: { order: "asc" },
@@ -139,12 +142,15 @@ export async function getBacklogStatusNames(projectId: string): Promise<string[]
   return statuses.filter((s) => s.isBacklog).map((s) => s.name);
 }
 
+/** What counts as done in a workflow with no "Done" status of its own. */
+export const FALLBACK_DONE_STATUS_NAMES = ["DONE", "Done", "CLOSED", "RESOLVED"];
+
 /** Status names in the "Done" category, for sprint/version completion math. */
 export async function getDoneStatusNames(projectId: string): Promise<string[]> {
   const statuses = await getWorkflowStatuses(projectId);
   const doneNames = statuses.filter((s) => s.category === "DONE").map((s) => s.name);
   if (doneNames.length > 0) return doneNames;
-  return ["DONE", "Done", "CLOSED", "RESOLVED"];
+  return FALLBACK_DONE_STATUS_NAMES;
 }
 
 /** The status a new issue starts in: the first non-backlog status, in order. */

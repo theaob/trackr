@@ -96,8 +96,8 @@ beforeAll(async () => {
       { projectId: open.id, userId: ids.ada, role: "ADMIN" },
     ],
   });
-  ids.sprint = (await prisma.sprint.create({ data: { name: "Sprint 1", status: "ACTIVE", projectId: apollo.id } })).id;
-  ids.oldSprint = (await prisma.sprint.create({ data: { name: "Sprint 0", status: "COMPLETED", projectId: apollo.id } })).id;
+  ids.sprint = (await prisma.sprint.create({ data: { name: "Sprint 1", status: "ACTIVE", projectId: ids.apollo } })).id;
+  ids.oldSprint = (await prisma.sprint.create({ data: { name: "Sprint 0", status: "COMPLETED", projectId: ids.apollo } })).id;
 });
 
 beforeEach(async () => {
@@ -281,6 +281,27 @@ describe("MCP assigning", () => {
 });
 
 describe("MCP creating and editing", () => {
+  it("has to give a required custom field, by name", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const field = await prisma.customField.create({
+      data: { name: "Customer", type: "SELECT", options: JSON.stringify(["Acme", "Initech"]), required: true, projectId: ids.apollo },
+    });
+    try {
+      const ask = (custom_fields?: object) => call(client, "create_issue", { project: "APOLLO", title: "For a customer", custom_fields });
+      expect((await call(client, "get_project", { project: "APOLLO" })).data.customFields).toEqual([
+        { name: "Customer", type: "SELECT", required: true, options: ["Acme", "Initech"] },
+      ]);
+      expect((await ask()).data.error).toContain('"Customer" is required');
+      expect((await ask({ Customer: "Globex" })).data.error).toContain("one of: Acme, Initech");
+      expect((await ask({ Colour: "red" })).data.error).toContain('No custom field "Colour"');
+      const { data } = await ask({ customer: "acme" });
+      const saved = await prisma.customFieldValue.findFirst({ where: { issue: { key: data.key } } });
+      expect(saved?.value).toBe("Acme");
+    } finally {
+      await prisma.customField.delete({ where: { id: field.id } });
+    }
+  });
+
   it("creates an assigned issue in the active sprint", async () => {
     const client = await connect(await tokenFor("ada", true));
     const { data } = await call(client, "create_issue", {

@@ -251,11 +251,31 @@ model Sprint {
   status    String    @default("FUTURE") // "FUTURE", "ACTIVE", "COMPLETED"
   startDate DateTime?
   endDate   DateTime?
+  // When it was completed. Null for sprints completed before this was
+  // recorded, whose unfinished work isn't known either.
+  completedAt DateTime?
   projectId String
   project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   issues    Issue[]
+  unfinished SprintUnfinishedIssue[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+}
+
+// An issue a sprint was completed without finishing. Completing a sprint moves
+// these issues on, so this is how reports know what it had taken on.
+model SprintUnfinishedIssue {
+  id          String @id @default(cuid())
+  sprintId    String
+  sprint      Sprint @relation(fields: [sprintId], references: [id], onDelete: Cascade)
+  issueId     String
+  issue       Issue  @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  // As they were when the sprint was completed.
+  storyPoints Int?
+  status      String
+
+  @@unique([sprintId, issueId])
+  @@index([issueId])
 }
 
 model Version {
@@ -342,6 +362,7 @@ model Issue {
   attachments Attachment[]
   components  IssueComponent[]
   worklogs    Worklog[]
+  unfinishedInSprints SprintUnfinishedIssue[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 

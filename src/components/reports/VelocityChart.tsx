@@ -30,6 +30,8 @@ export interface VelocitySprint {
   completedIssues?: number;
   committedIssues?: number;
   reliabilityPct?: number;
+  /** False when what it left unfinished was never recorded. */
+  unfinishedKnown?: boolean;
 }
 
 // Narrowest drawing width; wider containers draw at their real width.
@@ -74,13 +76,18 @@ export default function VelocityChart({ sprints }: { sprints: VelocitySprint[] }
           committed: issues ? committedIss : committedPts,
           completed: issues ? completedIss : completedPts,
           reliability,
+          known: s.unfinishedKnown !== false,
         };
       }),
     [sprints, issues]
   );
 
   const average = rows.length ? Math.round(rows.reduce((a, r) => a + r.completed, 0) / rows.length) : 0;
-  const reliability = rows.length ? Math.round(rows.reduce((a, r) => a + r.reliability, 0) / rows.length) : 0;
+  // Sprints whose unfinished work wasn't recorded always look fully delivered,
+  // so they say nothing about how much usually is.
+  const measured = rows.filter((r) => r.known);
+  const unmeasured = rows.length - measured.length;
+  const reliability = measured.length ? Math.round(measured.reduce((a, r) => a + r.reliability, 0) / measured.length) : null;
   const { ticks, axisMax } = niceAxis(Math.max(1, ...rows.map((r) => Math.max(r.committed, r.completed))));
   const yAt = (v: number) => MARGIN.top + PLOT_HEIGHT - (v / axisMax) * PLOT_HEIGHT;
   const slot = PLOT_WIDTH / Math.max(1, rows.length);
@@ -134,6 +141,7 @@ export default function VelocityChart({ sprints }: { sprints: VelocitySprint[] }
                 )}
                 <text x={center} y={HEIGHT - 10} textAnchor="middle" className={hover === i ? "fill-ink" : "fill-muted"} fontSize="11">
                   {r.name.length > 14 ? `${r.name.slice(0, 13)}…` : r.name}
+                  {!r.known && "*"}
                 </text>
               </g>
             );
@@ -163,7 +171,7 @@ export default function VelocityChart({ sprints }: { sprints: VelocitySprint[] }
               { label: "Committed", value: `${rows[hover].committed} ${u}`, color: committedColor },
               { label: "Completed", value: `${rows[hover].completed} ${u}`, color: completedColor },
             ]}
-            footer={{ label: "Delivered", value: `${rows[hover].reliability}%` }}
+            footer={{ label: "Delivered", value: rows[hover].known ? `${rows[hover].reliability}%` : "Not recorded" }}
           />
         )}
       </div>
@@ -172,14 +180,18 @@ export default function VelocityChart({ sprints }: { sprints: VelocitySprint[] }
   return (
     <ReportCard
       title="Velocity"
-      description="Work committed at the start of each sprint against work completed by its end."
+      description={
+        unmeasured > 0
+          ? "Work each sprint had taken on against work completed by its end. Sprints marked * were completed before unfinished work was recorded, so only what they finished is shown."
+          : "Work each sprint had taken on against work completed by its end."
+      }
       headline={
         <Headline
           label="Average velocity"
           value={average}
           unit={`${u} per sprint`}
           detail={rows.length ? `Over the last ${rows.length} sprint${rows.length === 1 ? "" : "s"}` : undefined}
-          figures={[{ label: "Commitment delivered", value: `${reliability}%` }]}
+          figures={[{ label: "Commitment delivered", value: reliability === null ? "–" : `${reliability}%` }]}
         />
       }
       legend={
@@ -202,7 +214,7 @@ export default function VelocityChart({ sprints }: { sprints: VelocitySprint[] }
             { label: "Completed", numeric: true },
             { label: "Delivered", numeric: true },
           ]}
-          rows={rows.map((r) => ({ key: r.id, cells: [r.name, r.committed, r.completed, `${r.reliability}%`] }))}
+          rows={rows.map((r) => ({ key: r.id, cells: [r.known ? r.name : `${r.name}*`, r.committed, r.completed, r.known ? `${r.reliability}%` : "Not recorded"] }))}
         />
       }
     />

@@ -12,10 +12,19 @@ import { getSprintOptions } from "@/lib/actions/sprints";
 import { calendarDateKey } from "@/lib/calendarDate";
 import { describeIssueLink } from "@/lib/issueLinks";
 import { issueHref } from "@/lib/issueUrls";
-import { TQLParser } from "@/lib/tql/parser";
-import { unsupportedTqlParts } from "@/lib/tql/unsupported";
+import { checkTql } from "@/lib/tql/unsupported";
 import { getBacklogStatusNames, getDoneStatusNames, getInitialStatusName, getWorkflowStatuses } from "@/lib/workflow";
-import { Person, ToolError, findIssue, findProject, matchNamed, matchPerson, projectPeople } from "./lookup";
+import {
+  CustomFieldInput,
+  Person,
+  ToolError,
+  customFieldValuesByName,
+  findIssue,
+  findProject,
+  matchNamed,
+  matchPerson,
+  projectPeople,
+} from "./lookup";
 
 /**
  * Tamam's MCP server: what Claude, or any other MCP client, can do here.
@@ -29,10 +38,10 @@ const TYPES = ["EPIC", "STORY", "TASK", "BUG", "SUBTASK"] as const;
 const PRIORITIES = ["LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHEST"] as const;
 const MAX_ASSIGN = 50;
 
-const TQL_HELP = `TQL is JQL-like. Fields: project, key, type, status, priority, assignee, reporter, sprint, version, parent, label, component, storyPoints, created, updated, dueDate, summary, description, text.
+const TQL_HELP = `TQL is JQL-like. Fields: project, key, type, status, priority, assignee, reporter, sprint, version, parent, label, component, statusCategory (todo, in_progress or done: works across projects), storyPoints, created, updated, dueDate, summary, description, text.
 Operators: = != IN, NOT IN, < <= > >= (priority, points, dates), ~ (contains; summary, description, text), IS EMPTY, IS NOT EMPTY; combine with AND, OR, NOT and parentheses, then ORDER BY.
 Functions: currentUser(), openSprints(), unreleasedVersions(). Relative dates: "-7d".
-Status names are per project and case-sensitive; get_project lists them. With != or IN, give assignee and reporter as user ids. != also leaves out issues where the field is empty.
+Status names are per project and case-sensitive; get_project lists them. != also leaves out issues where the field is empty.
 Example: project = APOLLO AND assignee IS EMPTY AND status NOT IN ("DONE") ORDER BY priority DESC`;
 
 const projectKey = z.string().min(1).describe('Project key, such as "APOLLO"');
@@ -148,18 +157,19 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
     {
       title: "Get a project",
       description:
-        "A project's people (who issues can be assigned to, and how many open issues and story points each has), plus its statuses, open sprints and unreleased versions.",
+        "A project's people (who issues can be assigned to, and how many open issues and story points each has), plus its statuses, open sprints, unreleased versions and custom fields.",
       inputSchema: { project: projectKey },
       annotations: readOnly,
     },
     guarded(async ({ project: key }: { project: string }) => {
       const project = await findProject(user, key);
-      const [people, statuses, doneNames, sprints, versions, onTeam] = await Promise.all([
+      const [people, statuses, doneNames, sprints, versions, customFields, onTeam] = await Promise.all([
         projectPeople(project.id),
         getWorkflowStatuses(project.id),
         getDoneStatusNames(project.id),
         getSprintOptions(project.id),
         openVersions(project.id),
+        prisma.customField.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
         isProjectTeamMember(user.id, project.id),
       ]);
       const load = await prisma.issue.groupBy({
@@ -190,6 +200,12 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
           end: s.endDate?.toISOString() ?? null,
         })),
         versions: versions.map((v) => ({ id: v.id, name: v.name, releaseDate: calendarDateKey(v.releaseDate) || null })),
+        customFields: customFields.map((f) => ({
+          name: f.name,
+          type: f.type,
+          required: f.required,
+          ...(f.options && { options: JSON.parse(f.options) }),
+        })),
       });
     })
   );
@@ -211,10 +227,8 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
       const project = args.project ? await findProject(user, args.project) : null;
       const tql = args.tql?.trim();
       if (tql) {
-        const parsed = TQLParser.parse(tql);
-        if (!parsed.success) throw new ToolError(`TQL syntax error: ${parsed.error.message}`);
-        const ignored = unsupportedTqlParts(parsed.query, { currentUserId: user.id });
-        if (ignored.length > 0) throw new ToolError(`TQL doesn't support: ${ignored.join("; ")}.\n\n${TQL_HELP}`);
+        const checked = checkTql(tql);
+        if (!checked.ok) throw new ToolError(`TQL error: ${checked.error}\n\n${TQL_HELP}`);
       }
       const found = await getPaginatedIssues({
         projectId: project?.id,
@@ -367,6 +381,10 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
         story_points: points.optional(),
         start_date: date.optional(),
         due_date: date.optional(),
+        custom_fields: z
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]))
+          .optional()
+          .describe("By field name, from get_project. Required ones must be given. Dates as YYYY-MM-DD; a list for MULTI_SELECT."),
       },
       annotations: { ...changes, idempotentHint: false },
     },
@@ -385,6 +403,7 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
         story_points?: number;
         start_date?: string;
         due_date?: string;
+        custom_fields?: Record<string, CustomFieldInput>;
       }) => {
         const project = await findProject(user, args.project);
         await requireProjectPermission(project.id, "CREATE_ISSUE");
@@ -403,6 +422,7 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
             storyPoints: args.story_points,
             startDate: args.start_date,
             dueDate: args.due_date,
+            customFieldValues: await customFieldValuesByName(project.id, args.custom_fields ?? {}),
           })
         );
         return reply({

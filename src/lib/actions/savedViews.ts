@@ -3,7 +3,7 @@
 import prisma from "@/lib/db";
 import { requireUser, toActionError } from "@/lib/auth/guards";
 import { normalizeColumns, type ColumnId, type ViewDefinition } from "@/lib/issueQuery";
-import { TQLParser } from "@/lib/tql/parser";
+import { checkTql } from "@/lib/tql/unsupported";
 
 const MAX_VIEWS = 50;
 const MAX_NAME = 80;
@@ -27,8 +27,8 @@ function invalid(input: { name?: string; tql?: string }): string | null {
   }
   if (input.tql !== undefined) {
     if (input.tql.length > MAX_TQL) return "That query is too long to save.";
-    const parsed = TQLParser.parse(input.tql);
-    if (!parsed.success) return `The query has an error: ${parsed.error.message}`;
+    const checked = checkTql(input.tql);
+    if (!checked.ok) return `The query has an error: ${checked.error}`;
   }
   return null;
 }

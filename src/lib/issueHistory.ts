@@ -37,6 +37,25 @@ export function withOlderHistory<T extends Issue>(issue: T, kind: HistoryKind, o
   return kind === "comments" ? { ...issue, comments: merged } : { ...issue, activityLogs: merged };
 }
 
+/**
+ * A freshly loaded copy of the issue, keeping the older pages already loaded
+ * here. Only the newest page comes with an issue, so without this a refresh
+ * would fold away what someone had asked to see.
+ */
+export function refreshedIssue<T extends Issue>(shown: T, fresh: T): T {
+  return (["comments", "activity"] as const).reduce((issue, kind) => {
+    const page = listOf(issue, kind);
+    const oldest = page[page.length - 1];
+    if (!oldest || page.length >= historyTotal(issue, kind)) return issue;
+    const before = new Date(oldest.createdAt).getTime();
+    return withOlderHistory(
+      issue,
+      kind,
+      listOf(shown, kind).filter((e) => new Date(e.createdAt).getTime() <= before)
+    );
+  }, fresh);
+}
+
 /** The id to page from: the oldest entry loaded, ignoring optimistic placeholders. */
 export function oldestLoadedId(issue: Issue, kind: HistoryKind): string | null {
   const loaded = listOf(issue, kind).filter((e) => !String(e.id).startsWith("temp-"));

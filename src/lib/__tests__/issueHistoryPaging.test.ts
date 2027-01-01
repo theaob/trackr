@@ -122,6 +122,6 @@ describe("sprint options for the project layout (AUDIT-21)", () => {
     session.userId = lead.leadId;
     const options = await getSprintOptions(projectId);
     expect(options.map((s) => s.name).sort()).toEqual(["Next", "Now"]);
-    expect(Object.keys(options[0]).sort()).toEqual(["endDate", "id", "name", "projectId", "startDate", "status"]);
+    expect(Object.keys(options[0]).sort()).toEqual(["endDate", "goal", "id", "name", "projectId", "startDate", "status"]);
   });
 });

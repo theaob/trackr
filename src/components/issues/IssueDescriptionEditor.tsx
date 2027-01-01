@@ -49,8 +49,11 @@ interface IssueDescriptionEditorProps {
   mode?: "click-to-edit" | "always-edit";
   /** Whether to show Save/Cancel buttons. Default: true */
   showSaveButtons?: boolean;
-  onSave?: () => void | Promise<void>;
+  /** Resolve to false to keep the editor open. */
+  onSave?: () => unknown;
   onCancel?: () => void;
+  /** Called when click-to-edit opens. */
+  onStartEditing?: () => void;
   onImagePaste?: (file: File) => Promise<ImagePasteResult>;
   canEdit?: boolean;
   placeholder?: string;
@@ -99,6 +102,7 @@ export default function IssueDescriptionEditor({
   showSaveButtons = true,
   onSave,
   onCancel,
+  onStartEditing,
   onImagePaste,
   canEdit = true,
   placeholder = "Add details, steps, or acceptance criteria...",
@@ -311,20 +315,14 @@ export default function IssueDescriptionEditor({
     // Cmd/Ctrl+Enter: Save
     if (isMeta && e.key === "Enter") {
       e.preventDefault();
-      if (onSave) {
-        onSave();
-      }
+      void handleSave();
       return;
     }
 
     // Escape: Cancel
     if (e.key === "Escape") {
       e.preventDefault();
-      if (onCancel) {
-        onCancel();
-      } else if (mode === "click-to-edit") {
-        setIsEditing(false);
-      }
+      handleCancel();
       return;
     }
 
@@ -348,6 +346,7 @@ export default function IssueDescriptionEditor({
   // Enter editing mode
   const handleClickToEdit = () => {
     if (!canEdit || mode === "always-edit") return;
+    onStartEditing?.();
     setIsEditing(true);
     setActiveTab("write");
     requestAnimationFrame(() => textareaRef.current?.focus());
@@ -355,7 +354,7 @@ export default function IssueDescriptionEditor({
 
   // Save handler
   const handleSave = async () => {
-    if (onSave) await onSave();
+    if (onSave && (await onSave()) === false) return;
     if (mode === "click-to-edit") {
       setIsEditing(false);
       setIsFullscreen(false);

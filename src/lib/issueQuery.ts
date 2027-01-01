@@ -5,7 +5,8 @@
  * can't show is kept as TQL conditions of its own, so nothing is lost.
  */
 import type { TQLNode, TQLPredicateNode, TQLValue } from "@/lib/tql/ast";
-import { TQLParser } from "@/lib/tql/parser";
+import { printNode, quote } from "@/lib/tql/print";
+import { checkTql } from "@/lib/tql/unsupported";
 
 export type ChipField = "type" | "status" | "priority" | "assignee" | "reporter" | "sprint" | "version" | "label";
 
@@ -57,37 +58,6 @@ export const CHIP_FIELDS: ChipField[] = ["type", "status", "priority", "assignee
 /** How many chips (and conditions) narrow the list, not counting the project. */
 export function activeFilterCount(f: IssueFilters): number {
   return CHIP_FIELDS.filter((k) => f[k].length > 0).length + (f.text.trim() ? 1 : 0) + f.extra.length;
-}
-
-// ---- Printing TQL -------------------------------------------------------------
-
-const quote = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-const RELATIVE = /^[+-]?\d+[a-z]+$/i;
-
-export function printValue(v: TQLValue): string {
-  switch (v.type) {
-    case "STRING":
-      return RELATIVE.test(v.value) ? v.value : quote(v.value);
-    case "NUMBER":
-      return String(v.value);
-    case "FUNCTION":
-      return `${v.name}(${v.args.map(printValue).join(", ")})`;
-    case "LIST":
-      return `(${v.values.map(printValue).join(", ")})`;
-    case "EMPTY":
-      return "EMPTY";
-  }
-}
-
-/** A condition as TQL text, parenthesized where precedence needs it. */
-export function printNode(node: TQLNode, parent?: "AND" | "OR" | "NOT"): string {
-  if (node.type === "PREDICATE") {
-    if (node.operator === "IS EMPTY" || node.operator === "IS NOT EMPTY") return `${node.field} ${node.operator.toLowerCase().replace("empty", "EMPTY")}`;
-    return `${node.field} ${node.operator === "IN" || node.operator === "NOT IN" ? node.operator.toLowerCase() : node.operator} ${printValue(node.value)}`;
-  }
-  if (node.type === "NOT") return `NOT ${printNode(node.child, "NOT")}`;
-  const text = `${printNode(node.left, node.type)} ${node.type} ${printNode(node.right, node.type)}`;
-  return parent && parent !== node.type ? `(${text})` : text;
 }
 
 // ---- Chips -> TQL ----------------------------------------------------------------
@@ -225,8 +195,8 @@ export type ParsedQuery = { ok: true; query: IssueQuery } | { ok: false; error: 
  * kept as TQL in `extra`.
  */
 export function tqlToQuery(tql: string): ParsedQuery {
-  const parsed = TQLParser.parse(tql);
-  if (!parsed.success) return { ok: false, error: parsed.error.message };
+  const parsed = checkTql(tql);
+  if (!parsed.ok) return parsed;
   const filters = emptyFilters(null);
   for (const term of andTerms(parsed.query.where)) {
     if (term.type === "PREDICATE") {
