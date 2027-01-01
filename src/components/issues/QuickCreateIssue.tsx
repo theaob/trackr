@@ -6,6 +6,7 @@ import { ChevronDown, FileText, ShieldAlert } from "lucide-react";
 import type { CustomField, Issue, IssueType, PriorityLevel, Project, Sprint, User, Version, WorkflowStatus } from "@/types";
 import { createIssue } from "@/lib/actions/issues";
 import { getProjectVersions } from "@/lib/actions/versions";
+import { takesIssues } from "@/lib/versionRules";
 import { getProjectCustomFields } from "@/lib/actions/customFields";
 import { missingRequiredField } from "@/lib/customFieldValues";
 import { getProjectWorkflow } from "@/lib/actions/workflows";
@@ -122,6 +123,7 @@ export default function QuickCreateIssue({
     [isKanban, sprints, projectId]
   );
   const projectEpics = useMemo(() => epics.filter((e) => e.projectId === projectId), [epics, projectId]);
+  const openVersions = useMemo(() => versions.filter(takesIssues), [versions]);
   const activeSprintId = projectSprints.find((s) => s.status === "ACTIVE")?.id ?? NONE;
 
   // A fresh form each time it opens, in the project you're in.
@@ -257,6 +259,7 @@ export default function QuickCreateIssue({
       icon: <UserAvatar user={u} size="xs" />,
     })),
   ];
+  const canAssignToMe = !!currentUser && assigneeId !== currentUser.id && activeUsers(users).some((u) => u.id === currentUser.id);
   const sprintOptions: SelectOption[] = [
     { value: NONE, label: "Backlog" },
     ...projectSprints.map((s) => ({ value: s.id, label: s.name, description: s.status === "ACTIVE" ? "Active" : "Planned" })),
@@ -363,6 +366,11 @@ export default function QuickCreateIssue({
               onChange={setAssigneeId}
               options={assigneeOptions}
             />
+            {canAssignToMe && (
+              <button type="button" onClick={() => setAssigneeId(currentUser!.id)} className={TEXT_BUTTON}>
+                Assign to me
+              </button>
+            )}
             <Select
               aria-label="Priority"
               className={CHIP}
@@ -392,12 +400,12 @@ export default function QuickCreateIssue({
                   <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
                 </Field>
               )}
-              {versions.length > 0 && (
+              {openVersions.length > 0 && (
                 <Field label="Fix version">
                   <Select
                     value={versionId}
                     onChange={setVersionId}
-                    options={[{ value: NONE, label: "None" }, ...versions.map((v) => ({ value: v.id, label: v.name }))]}
+                    options={[{ value: NONE, label: "None" }, ...openVersions.map((v) => ({ value: v.id, label: v.name }))]}
                   />
                 </Field>
               )}

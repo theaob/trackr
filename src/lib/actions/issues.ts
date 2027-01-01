@@ -21,6 +21,7 @@ import {
   toActionError,
   canModerateProject,
 } from "@/lib/auth/guards";
+import { closedVersionError } from "@/lib/versionRules";
 import { getCurrentUser } from "@/lib/auth/session";
 import { notifyMentions } from "@/lib/mentions";
 import { createIssueWithKey } from "@/lib/issueKeys";
@@ -798,11 +799,13 @@ async function validateIssueRelations(
   if (links.versionId) {
     const version = await prisma.version.findUnique({
       where: { id: links.versionId },
-      select: { projectId: true },
+      select: { projectId: true, name: true, status: true },
     });
     if (!version || version.projectId !== projectId) {
       return { error: "Release version not found in this project" };
     }
+    const closed = closedVersionError(version);
+    if (closed) return { error: closed };
   }
 
   if (links.parentId) {

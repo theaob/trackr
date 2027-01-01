@@ -289,6 +289,8 @@ model Version {
   name        String
   description String?
   status      String    @default("UNRELEASED") // "UNRELEASED", "RELEASED", "ARCHIVED"
+  /// What unarchiving goes back to.
+  statusBeforeArchive String?
   startDate   DateTime?
   releaseDate DateTime?
   projectId   String

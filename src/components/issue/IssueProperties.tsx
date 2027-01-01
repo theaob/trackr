@@ -2,6 +2,7 @@
 
 import React from "react";
 import { personLabel } from "@/lib/people";
+import { takesIssues } from "@/lib/versionRules";
 import Link from "next/link";
 import { format } from "date-fns";
 import type { IssueStatus, IssueType, PriorityLevel } from "@/types";
@@ -143,12 +144,14 @@ export default function IssueProperties({ data, openPicker, onOpenPickerChange }
       })),
   ];
 
+  // Versions that still take issues, and the one it's in.
+  const versionChoices = versions.filter((v) => takesIssues(v) || v.id === issue.versionId);
   const versionOptions: SelectOption[] = [
     { value: "", label: "None" },
     ...(issue.version && !versions.some((v) => v.id === issue.version!.id)
       ? [{ value: issue.version.id, label: issue.version.name, description: issue.version.status }]
       : []),
-    ...versions.map((v) => ({ value: v.id, label: v.name, description: v.status.charAt(0) + v.status.slice(1).toLowerCase() })),
+    ...versionChoices.map((v) => ({ value: v.id, label: v.name, description: v.status.charAt(0) + v.status.slice(1).toLowerCase() })),
   ];
 
   const doneNames = statuses.filter((s) => s.category === "DONE").map((s) => s.name);
@@ -272,7 +275,7 @@ export default function IssueProperties({ data, openPicker, onOpenPickerChange }
             searchPlaceholder="Find a release…"
             emptyMessage="No releases"
           />
-          {versions.length === 0 && permissions.canManageVersions && (
+          {versionChoices.length === 0 && permissions.canManageVersions && (
             <Link prefetch={false} href={`/projects/${projectKey}/releases`} className="inline-flex h-6 items-center px-2 text-xs text-accent hover:underline">
               Create a release
             </Link>

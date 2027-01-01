@@ -68,7 +68,7 @@ export default function ReleaseVersionModal({
         moveUnresolvedToVersionId,
       });
 
-      if (res.success && res.version) {
+      if (res.success) {
         onReleased(res.version as unknown as Version);
         onClose();
       } else {

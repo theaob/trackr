@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { ChevronDown, Loader2, Search, Sparkles } from "lucide-react";
 import { Version, IssueType } from "@/types";
 import { createVersion, updateVersion, getReleaseEligibleIssues } from "@/lib/actions/versions";
+import { takesIssues } from "@/lib/versionRules";
 import { prettifyStatusName } from "@/lib/workflowDisplay";
 import { IssueTypeIcon } from "@/components/common/IssueIcons";
 import { Button } from "@/components/ui/Button";
@@ -47,6 +48,8 @@ export default function CreateVersionModal({
   onSaved,
 }: CreateVersionModalProps) {
   const isEditing = Boolean(version);
+  // A released or archived version keeps the issues it has: they can be taken out, not added.
+  const closed = !!version && !takesIssues(version);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -119,6 +122,7 @@ export default function CreateVersionModal({
 
   // Filtered issues in the picker
   const filteredIssues = eligibleIssues.filter((i) => {
+    if (closed && i.versionId !== version.id) return false;
     if (categoryFilter !== "ALL" && i.category !== categoryFilter) {
       return false;
     }
@@ -232,7 +236,11 @@ export default function CreateVersionModal({
       <DialogContent
         size="lg"
         title={isEditing ? `Edit ${version?.name}` : "Create version"}
-        description="A version groups the issues that ship together. The chosen issues get it as their fix version."
+        description={
+          closed
+            ? `This version is ${version.status === "ARCHIVED" ? "archived" : "released"}, so issues can be taken out of it but not added.`
+            : "A version groups the issues that ship together. The chosen issues get it as their fix version."
+        }
         footer={
           <>
             <span className="mr-auto text-xs text-muted">
@@ -268,13 +276,13 @@ export default function CreateVersionModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-medium text-ink-2">Issues</p>
               <span className="flex flex-wrap items-center gap-1.5">
-                {unreleasedDoneIssues.length > 0 && (
+                {!closed && unreleasedDoneIssues.length > 0 && (
                   <Button size="sm" onClick={handleSelectUnreleasedDone}>
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     Done, not released ({unreleasedDoneIssues.length})
                   </Button>
                 )}
-                {sprints.length > 0 && (
+                {!closed && sprints.length > 0 && (
 <Menu>
                     <MenuTrigger asChild>
                       <Button size="sm">
@@ -327,7 +335,7 @@ export default function CreateVersionModal({
                   Loading issues…
                 </p>
               ) : filteredIssues.length === 0 ? (
-                <p className="p-6 text-center text-xs text-muted">{eligibleIssues.length === 0 ? "This project has no issues yet." : "No issues match."}</p>
+                <p className="p-6 text-center text-xs text-muted">{eligibleIssues.length === 0 ? "This project has no issues yet." : closed && !issueSearchQuery && categoryFilter === "ALL" ? "This version has no issues." : "No issues match."}</p>
               ) : (
                 <ul className="max-h-60 divide-y divide-subtle overflow-y-auto">
                   {filteredIssues.map((issue) => {

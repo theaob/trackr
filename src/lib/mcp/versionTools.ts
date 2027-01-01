@@ -11,6 +11,7 @@ import {
   releaseVersion,
   updateVersion,
 } from "@/lib/actions/versions";
+import { closedVersionError } from "@/lib/versionRules";
 import { todayKey } from "@/lib/calendarDate";
 import { getDoneStatusNames } from "@/lib/workflow";
 import { ToolError, findProject, matchNamed } from "./lookup";
@@ -135,7 +136,7 @@ export function registerVersionWrites(server: McpServer, user: SessionUser) {
     {
       title: "Update a version",
       description:
-        "Rename a version, change its description or dates, or add issues to it. Leave out what shouldn't change; null clears a field. To take an issue out, use update_issue.",
+        "Rename a version, change its description or dates, or add issues to it while it is unreleased. Leave out what shouldn't change; null clears a field. To take an issue out, use update_issue.",
       inputSchema: {
         project: projectKey,
         version: z.string().min(1).describe("The version's name or id, released or not"),
@@ -165,6 +166,9 @@ export function registerVersionWrites(server: McpServer, user: SessionUser) {
         const versions = await prisma.version.findMany({ where: { projectId: project.id, status: { not: "ARCHIVED" } } });
         const found = matchNamed(versions, which, "version");
         if (args.name) await requireFreeVersionName(project.id, args.name, found.id);
+        // Before anything changes, so a refusal doesn't leave half of it done.
+        const closed = add_issues && closedVersionError(found);
+        if (closed) throw new ToolError(closed);
         const issues = await issuesIn(user, project, add_issues ?? []);
 
         if (changesFields) {

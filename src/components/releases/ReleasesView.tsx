@@ -6,6 +6,7 @@ import Link from "next/link";
 import {
   Archive,
   ArchiveRestore,
+  Undo2,
   ChevronRight,
   FileText,
   Loader2,
@@ -19,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { Project, Version, VersionStatus } from "@/types";
-import { archiveVersion, deleteVersion, getVersionIssues, removeIssueFromVersion } from "@/lib/actions/versions";
+import { archiveVersion, deleteVersion, getVersionIssues, removeIssueFromVersion, unreleaseVersion } from "@/lib/actions/versions";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
 import { issueHref } from "@/lib/issueUrls";
 import { formatCalendarDate, isCalendarDateBeforeToday } from "@/lib/calendarDate";
@@ -33,6 +34,7 @@ import { StatusLozenge } from "@/components/ui/StatusLozenge";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/components/ui/cn";
 import { Segmented, series } from "@/components/reports/kit";
+import { takesIssues } from "@/lib/versionRules";
 import CreateVersionModal from "./CreateVersionModal";
 import ReleaseVersionModal from "./ReleaseVersionModal";
 import ReleaseNotesModal from "./ReleaseNotesModal";
@@ -143,10 +145,20 @@ export default function ReleasesView({ project, initialVersions }: ReleasesViewP
   const handleArchiveToggle = async (v: Version) => {
     const res = await archiveVersion(v.id, v.status !== "ARCHIVED");
     if (res.success && res.version) {
-      setVersions((prev) => prev.map((item) => (item.id === v.id ? (res.version as unknown as Version) : item)));
+      setVersions((prev) => prev.map((item) => (item.id === v.id ? { ...item, ...(res.version as unknown as Version) } : item)));
       showToast({ title: v.status === "ARCHIVED" ? `${v.name} restored` : `${v.name} archived`, tone: "success" });
     } else {
       showToast({ title: "Couldn't change the version", tone: "danger" });
+    }
+  };
+
+  const handleUnrelease = async (v: Version) => {
+    const res = await unreleaseVersion(v.id);
+    if (res.success) {
+      setVersions((prev) => prev.map((item) => (item.id === v.id ? { ...item, status: "UNRELEASED" } : item)));
+      showToast({ title: `${v.name} is unreleased again`, tone: "success" });
+    } else {
+      showToast({ title: res.error || "Couldn't change the version", tone: "danger" });
     }
   };
 
@@ -342,8 +354,13 @@ export default function ReleasesView({ project, initialVersions }: ReleasesViewP
                                 {canManage && (
                                   <>
                                     <MenuItem icon={<Pencil aria-hidden="true" />} onSelect={() => openCreate(version)}>
-                                      Edit and add issues…
+                                      {takesIssues(version) ? "Edit and add issues…" : "Edit…"}
                                     </MenuItem>
+                                    {version.status === "RELEASED" && (
+                                      <MenuItem icon={<Undo2 aria-hidden="true" />} onSelect={() => handleUnrelease(version)}>
+                                        Mark as unreleased
+                                      </MenuItem>
+                                    )}
                                     <MenuItem
                                       icon={
                                         version.status === "ARCHIVED" ? (

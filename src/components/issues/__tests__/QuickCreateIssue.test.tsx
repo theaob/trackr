@@ -9,8 +9,9 @@ import type { CustomField, Project, Sprint, User } from "@/types";
 
 const createIssue = vi.fn();
 let customFields: Partial<CustomField>[] = [];
+let versions: { id: string; name: string; status: string }[] = [];
 vi.mock("@/lib/actions/issues", () => ({ createIssue: (...args: unknown[]) => createIssue(...args) }));
-vi.mock("@/lib/actions/versions", () => ({ getProjectVersions: vi.fn(async () => []) }));
+vi.mock("@/lib/actions/versions", () => ({ getProjectVersions: vi.fn(async () => versions) }));
 vi.mock("@/lib/actions/customFields", () => ({
   getProjectCustomFields: vi.fn(async () => customFields),
   batchSetIssueCustomFieldValues: vi.fn(),
@@ -52,6 +53,7 @@ beforeEach(() => {
     issue: { id: "i1", key: "APOLLO-7", title: data.title, projectId: "p1" },
   }));
   customFields = [];
+  versions = [];
 });
 
 describe("quick create", () => {
@@ -119,6 +121,31 @@ describe("quick create", () => {
     await user.type(title, "Second{Enter}");
     await waitFor(() => expect(createIssue).toHaveBeenCalledTimes(2));
     expect(createIssue.mock.calls[1][0]).toMatchObject({ title: "Second", priority: "HIGH" });
+  });
+
+  it("assigns to you with one click", async () => {
+    const user = userEvent.setup();
+    const { dialog } = setup();
+    await user.click(within(dialog).getByRole("button", { name: "Assign to me" }));
+    expect(within(dialog).getByRole("combobox", { name: "Assignee" }).textContent).toContain("Ada Lovelace (you)");
+    expect(within(dialog).queryByRole("button", { name: "Assign to me" })).toBeNull();
+    await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "Mine{Enter}");
+    await waitFor(() => expect(createIssue).toHaveBeenCalledTimes(1));
+    expect(createIssue.mock.calls[0][0]).toMatchObject({ assigneeId: "u1" });
+  });
+
+  it("offers only versions that still take issues", async () => {
+    const user = userEvent.setup();
+    versions = [
+      { id: "v1", name: "1.0", status: "RELEASED" },
+      { id: "v2", name: "2.0", status: "UNRELEASED" },
+      { id: "v3", name: "0.9", status: "ARCHIVED" },
+    ];
+    const { dialog } = setup();
+    await user.click(within(dialog).getByRole("button", { name: /More fields/ }));
+    const field = await within(dialog).findByRole("combobox", { name: "Fix version" });
+    await user.click(field);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["None", "2.0"]);
   });
 
   it("asks for a title, and opens the fields when a required one is empty", async () => {

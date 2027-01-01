@@ -371,6 +371,29 @@ test.describe.serial("accessibility", () => {
     await expect(page.getByRole("menuitem", { name: "Release notes" })).toBeVisible();
     await expectNoSeriousViolations(page, "Releases, version menu");
     await page.keyboard.press("Escape");
+
+    // Released, it goes to the archive and back as it was, and takes no issues until it's unreleased.
+    const row = page.getByRole("row", { name: /^Hide the issues in 1\.0/ });
+    await row.getByRole("button", { name: "Release", exact: true }).click();
+    const release = page.getByRole("dialog", { name: /1\.0/ });
+    await release.getByRole("button", { name: /^Release/ }).click();
+    await expect(release).toBeHidden();
+    await expect(row.getByText("Released", { exact: true })).toBeVisible();
+    const choose = async (item: string) => {
+      await page.getByRole("button", { name: "More actions for 1.0" }).click();
+      await page.getByRole("menuitem", { name: item }).click();
+    };
+    await choose("Archive");
+    await expect(row.getByText("Archived", { exact: true })).toBeVisible();
+    await choose("Restore");
+    await expect(row.getByText("Released", { exact: true })).toBeVisible();
+    await choose("Edit…");
+    const edit = page.getByRole("dialog", { name: "Edit 1.0" });
+    await expect(edit.getByText(/can be taken out of it but not added/)).toBeVisible();
+    await expectNoSeriousViolations(page, "Edit released version dialog", "[role=dialog]");
+    await edit.getByRole("button", { name: "Cancel" }).click();
+    await choose("Mark as unreleased");
+    await expect(row.getByText("Unreleased", { exact: true })).toBeVisible();
   });
 
   test("settings: every section, and the save bar", async ({ browser }, testInfo) => {

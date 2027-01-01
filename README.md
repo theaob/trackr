@@ -125,7 +125,8 @@
   you, you're told and your text is kept.
 - 🚀 **Releases**: versions in a table (status, release date, progress), with
   each version's issues a click away. Release, edit, archive and delete from
-  the version's menu, and generate release notes.
+  the version's menu, and generate release notes. A released or archived
+  version doesn't take new issues; **Mark as unreleased** opens it again.
 - 🎯 **Issue Management**:
   - Issue types: **Epic**, **Story**, **Task**, **Bug**, **Sub-task**.
   - Priority levels: **Highest**, **High**, **Medium**, **Low**, **Lowest**.
@@ -146,7 +147,8 @@
     all at once.
 - ➕ **Create an issue** with `c` or **Create**:
   - A title, then the properties most issues need as chips: type, assignee,
-    priority and sprint (the active one by default).
+    priority and sprint (the active one by default). **Assign to me** is next
+    to them.
   - The description is one click away, and Tab from the title goes straight
     into it. **More fields** has story points, dates, fix version, parent epic
     and custom fields; required custom fields open it by themselves.
@@ -568,7 +570,7 @@ These need a read and write token:
 | `watch_issue` | Start or stop watching an issue. |
 | `create_sprint`, `update_sprint` | Plan a sprint, or change its name, goal or dates. |
 | `start_sprint`, `complete_sprint` | Start a sprint, or complete the active one. You choose where unfinished issues go. |
-| `create_version`, `update_version` | Plan a release, or change its name, description, dates or issues. |
+| `create_version`, `update_version` | Plan a release, or change its name, description, dates or issues. Only unreleased versions take new issues. |
 | `release_version` | Mark it released. Unfinished issues stay, leave or move to another version, as you choose. |
 | `mark_inbox_read` | Mark notifications as read. |
 

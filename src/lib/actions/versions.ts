@@ -2,7 +2,6 @@
 
 import prisma from "@/lib/db";
 import { publishChange } from "@/lib/live";
-import { VersionStatus } from "@/types";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { triggerWebhooks } from "@/lib/webhookEvents";
@@ -15,6 +14,7 @@ import {
 } from "@/lib/auth/guards";
 import { getDoneStatusNames, getStatusCategoryMap } from "@/lib/workflow";
 import { computeVersionStats } from "@/lib/versionStats";
+import { closedVersionError, statusAfterUnarchive } from "@/lib/versionRules";
 import { logFieldChanges } from "@/lib/fieldHistory";
 import { compareIssueKeys } from "@/lib/issueKeys";
 
@@ -30,6 +30,14 @@ async function setVersionOf(where: Prisma.IssueWhereInput, versionId: string | n
       tx
     );
   });
+}
+
+/** Why these issues can't go in the version, or null when they can. Ones already in it are fine. */
+async function addingIssuesError(version: { id: string; name: string; status: string }, issueIds: string[]) {
+  const closed = closedVersionError(version);
+  if (!closed) return null;
+  const present = await prisma.issue.count({ where: { id: { in: issueIds }, versionId: version.id } });
+  return present < new Set(issueIds).size ? closed : null;
 }
 
 export async function getProjectVersions(projectId: string) {
@@ -158,7 +166,6 @@ export async function updateVersion(
     description?: string | null;
     startDate?: string | Date | null;
     releaseDate?: string | Date | null;
-    status?: VersionStatus;
     issueIds?: string[];
   }
 ) {
@@ -175,6 +182,8 @@ export async function updateVersion(
     if (data.name !== undefined && !data.name.trim()) {
       return { success: false as const, error: "A version needs a name." };
     }
+    const closed = await addingIssuesError(existing, data.issueIds ?? []);
+    if (closed) return { success: false as const, error: closed };
 
     const updated = await prisma.version.update({
       where: { id },
@@ -187,7 +196,6 @@ export async function updateVersion(
         ...(data.releaseDate !== undefined && {
           releaseDate: data.releaseDate ? new Date(data.releaseDate) : null,
         }),
-        ...(data.status !== undefined && { status: data.status }),
       },
     });
 
@@ -293,6 +301,9 @@ export async function addIssuesToVersion(versionId: string, issueIds: string[]) 
       select: { key: true },
     });
     if (!project) throw new Error("Project not found");
+    const version = await prisma.version.findUniqueOrThrow({ where: { id: versionId } });
+    const closed = await addingIssuesError(version, issueIds);
+    if (closed) return { success: false as const, error: closed };
 
     if (issueIds.length > 0) {
       await setVersionOf({ id: { in: issueIds }, projectId }, versionId, user.id);
@@ -427,11 +438,13 @@ export async function releaseVersion(
     if (data.moveUnresolvedToVersionId) {
       const target = await prisma.version.findUnique({
         where: { id: data.moveUnresolvedToVersionId },
-        select: { projectId: true },
+        select: { projectId: true, name: true, status: true },
       });
       if (!target || target.projectId !== projectId) {
-        return { success: false, error: "Target version not found in this project" };
+        return { success: false as const, error: "Target version not found in this project" };
       }
+      const closed = closedVersionError(target);
+      if (closed) return { success: false as const, error: closed };
     }
 
     const releaseDate = data.releaseDate ? new Date(data.releaseDate) : new Date();
@@ -464,6 +477,32 @@ export async function releaseVersion(
 }
 
 
+/** Take back a release, so the version can be worked on again. */
+export async function unreleaseVersion(id: string) {
+  try {
+    const { user } = await requireProjectPermission(await projectIdForVersion(id), "MANAGE_VERSIONS");
+
+    const existing = await prisma.version.findUnique({ where: { id }, include: { project: true } });
+    if (!existing) throw new Error("Version not found");
+    if (existing.status !== "RELEASED") {
+      return { success: false as const, error: `${existing.name} isn't released.` };
+    }
+
+    const updated = await prisma.version.update({ where: { id }, data: { status: "UNRELEASED" } });
+
+    try {
+      revalidatePath(`/projects/${existing.project.key}/releases`);
+    } catch {}
+
+    triggerWebhooks("version:updated", updated, existing.projectId, {
+      actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
+    });
+    return { success: true as const, version: updated };
+  } catch (error) {
+    return toActionError(error, "Failed to mark the version as unreleased");
+  }
+}
+
 export async function archiveVersion(id: string, archive: boolean) {
   try {
     const { user } = await requireProjectPermission(await projectIdForVersion(id), "MANAGE_VERSIONS");
@@ -474,11 +513,14 @@ export async function archiveVersion(id: string, archive: boolean) {
     });
     if (!existing) throw new Error("Version not found");
 
-    const newStatus: VersionStatus = archive ? "ARCHIVED" : "UNRELEASED";
+    // Nothing to do; archiving twice mustn't forget what it was before.
+    if (archive === (existing.status === "ARCHIVED")) return { success: true as const, version: existing };
 
     const updated = await prisma.version.update({
       where: { id },
-      data: { status: newStatus },
+      data: archive
+        ? { status: "ARCHIVED", statusBeforeArchive: existing.status }
+        : { status: statusAfterUnarchive(existing), statusBeforeArchive: null },
     });
 
     try {

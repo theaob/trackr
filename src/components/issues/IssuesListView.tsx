@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activeUsers } from "@/lib/people";
+import { takesIssues } from "@/lib/versionRules";
 import { formatDistanceToNow } from "date-fns";
 import {
   ChevronLeft,
@@ -136,6 +137,7 @@ export default function IssuesListView({
 
   // ---- The query: views, chips and TQL all come down to this -----------------
   const [savedViews, setSavedViews] = useState<ViewDefinition[]>(initialSavedViews);
+  const openVersions = useMemo(() => versions.filter(takesIssues), [versions]);
   const allViews = useMemo(() => [...BUILT_IN_VIEWS, ...savedViews], [savedViews]);
 
   const initial = useMemo(() => {
@@ -621,7 +623,7 @@ export default function IssuesListView({
                   ))}
                 </MenuContent>
               </Menu>
-              {versions.length > 0 && (
+              {openVersions.length > 0 && (
                 <Menu>
                   <MenuTrigger asChild>
                     <Button size="sm" disabled={bulkBusy}>
@@ -630,7 +632,7 @@ export default function IssuesListView({
                   </MenuTrigger>
                   <MenuContent className="max-h-80 overflow-y-auto">
                     <MenuItem onSelect={() => runBulk("clear the version", () => bulkUpdateIssues(ids(), { versionId: null }))}>No version</MenuItem>
-                    {versions.map((v) => (
+                    {openVersions.map((v) => (
                       <MenuItem key={v.id} onSelect={() => runBulk("set the version", () => bulkUpdateIssues(ids(), { versionId: v.id }))}>
                         {v.name}
                       </MenuItem>
