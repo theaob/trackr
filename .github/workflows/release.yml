@@ -72,7 +72,8 @@ jobs:
     name: Typecheck, Lint, Test & Build
     needs: check-version
     if: needs.check-version.outputs.should_release == 'true'
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: the pinned Playwright can't install Chromium on 26.04.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
