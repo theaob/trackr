@@ -615,6 +615,7 @@ Bump the version with `npm version patch --no-git-tag-version` so
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS on design tokens (CSS variables in `src/app/globals.css`)
 - **Type**: IBM Plex Sans and Plex Mono, served from Tamam's own origin
+  from `public/fonts` (SIL Open Font License)
 - **UI primitives**: `src/components/ui`, with behaviour from Radix UI
 - **Icons**: Lucide React
 - **Drag and Drop**: `@hello-pangea/dnd`

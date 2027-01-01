@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import "./fonts.css";
 import "./globals.css";
 import { UserProvider } from "@/context/UserContext";
 import { KeyboardShortcutsProvider } from "@/context/KeyboardShortcutsContext";
@@ -7,22 +7,13 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { getCurrentUser } from "@/lib/auth/session";
 import { APPEARANCE_SCRIPT } from "@/lib/appearance";
 
-// Downloaded at build time and served from this origin: self-hosted installs
-// make no request to Google. latin-ext covers Turkish and other European text.
-const plexSans = IBM_Plex_Sans({
-  subsets: ["latin", "latin-ext"],
-  weight: ["400", "500", "600", "700"],
-  style: ["normal", "italic"],
-  display: "swap",
-  variable: "--font-sans",
-});
-
-const plexMono = IBM_Plex_Mono({
-  subsets: ["latin", "latin-ext"],
-  weight: ["400", "500", "600"],
-  display: "swap",
-  variable: "--font-mono",
-});
+// What nearly every page uses, fetched before the styles ask for it. fonts.css
+// has the rest. latin-ext covers Turkish and other European text.
+const PRELOADED_FONTS = ["latin", "latin-ext"].flatMap((alphabet) => [
+  `plex-sans-${alphabet}`,
+  `plex-sans-${alphabet}-italic`,
+  ...[400, 500, 600].map((weight) => `plex-mono-${alphabet}-${weight}`),
+]);
 
 export const metadata: Metadata = {
   title: "Tamam",
@@ -48,8 +39,11 @@ export default async function RootLayout({
   return (
     // The theme script sets data-theme and data-density before the first paint;
     // the server can't know them, so React is told not to compare them.
-    <html lang="en" data-density="compact" className={`${plexSans.variable} ${plexMono.variable}`} suppressHydrationWarning>
+    <html lang="en" data-density="compact" suppressHydrationWarning>
       <head>
+        {PRELOADED_FONTS.map((name) => (
+          <link key={name} rel="preload" href={`/fonts/${name}.woff2`} as="font" type="font/woff2" crossOrigin="" />
+        ))}
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_SCRIPT }} />
       </head>
       <body className="font-sans antialiased text-ink bg-page">

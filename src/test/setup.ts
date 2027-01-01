@@ -1,11 +1,4 @@
-import { afterEach, vi } from "vitest";
-
-// next/font is compiled away by Next; outside it the loaders don't exist.
-// Tests that import the root layout get an empty stand-in.
-vi.mock("next/font/google", () => {
-  const font = () => ({ className: "", variable: "", style: { fontFamily: "sans-serif" } });
-  return { IBM_Plex_Sans: font, IBM_Plex_Mono: font };
-});
+import { afterEach } from "vitest";
 
 // Only the jsdom tests need the rest: node tests have no window.
 if (typeof window !== "undefined") {
