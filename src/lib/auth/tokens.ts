@@ -30,7 +30,7 @@ export type TokenValidationResult =
   | {
       valid: true;
       user: SessionUser;
-      token: { id: string; name: string; expiresAt: Date | null; lastUsedAt: Date | null };
+      token: { id: string; name: string; canWrite: boolean; expiresAt: Date | null; lastUsedAt: Date | null };
     }
   | { valid: false; error: string };
 
@@ -53,6 +53,7 @@ export async function validatePersonalAccessToken(
       select: {
         id: true,
         name: true,
+        canWrite: true,
         expiresAt: true,
         lastUsedAt: true,
         revokedAt: true,
@@ -84,6 +85,7 @@ export async function validatePersonalAccessToken(
       token: {
         id: tokenRecord.id,
         name: tokenRecord.name,
+        canWrite: tokenRecord.canWrite,
         expiresAt: tokenRecord.expiresAt,
         lastUsedAt: tokenRecord.lastUsedAt,
       },

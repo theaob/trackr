@@ -345,6 +345,7 @@ export interface PersonalAccessToken {
   name: string;
   tokenPrefix: string;
   lastFour: string;
+  canWrite: boolean;
   userId: string;
   expiresAt: string | Date | null;
   lastUsedAt: string | Date | null;

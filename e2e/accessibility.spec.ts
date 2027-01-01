@@ -458,6 +458,48 @@ test.describe.serial("accessibility", () => {
     }
   });
 
+  test("Claude: a token from the dialog, then the MCP endpoint", async () => {
+    await page.goto("/home");
+    await page.getByRole("button", { name: /Ada Lovelace/ }).click();
+    await page.getByRole("menuitem", { name: /access tokens/i }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "New token" }).click();
+    const form = page.getByRole("dialog", { name: "New personal access token" });
+    await form.getByLabel(/Name/).fill("Claude");
+    await form.getByRole("combobox", { name: "Access" }).click();
+    await page.getByRole("option", { name: "Read and write" }).click();
+    await form.getByRole("button", { name: "Create token" }).click();
+    const created = page.getByRole("dialog", { name: "Copy your new token" });
+    await expect(created.getByText("claude mcp add")).toBeVisible();
+    await expectNoSeriousViolations(page, "New token created", "[role=dialog]");
+    const token = await created.getByLabel(/^Token/).inputValue();
+    await created.getByRole("button", { name: "I've saved it" }).click();
+    await expect(page.getByRole("dialog").getByText(/Read and write/)).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    const call = async (name: string, args: object) => {
+      const res = await page.request.post("/api/mcp", {
+        headers: { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream" },
+        data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      });
+      expect(res.status()).toBe(200);
+      const { result } = await res.json();
+      expect(result.isError, result.content[0].text).toBeFalsy();
+      return JSON.parse(result.content[0].text);
+    };
+    const { key } = await call("create_issue", { project: "APOLLO", title: "Filed by Claude" });
+    await call("assign_issues", { issues: [key], assignee: "Ada Lovelace" });
+    await page.goto(`/projects/APOLLO/issues/${key}`);
+    await expect(page.getByText("Filed by Claude").first()).toBeVisible();
+    expect((await call("get_issue", { issue: key })).assignee.name).toBe("Ada Lovelace");
+
+    // The browser's own session is no way in.
+    const withCookieOnly = await page.request.post("/api/mcp", {
+      headers: { accept: "application/json, text/event-stream" },
+      data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    expect(withCookieOnly.status()).toBe(401);
+  });
+
   test("sign-in", async ({ browser }, testInfo) => {
     const signedOutContext = await browser.newContext({ baseURL: testInfo.project.use.baseURL });
     const signedOut = await signedOutContext.newPage();

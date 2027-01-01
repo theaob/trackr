@@ -37,6 +37,8 @@ export async function createPersonalAccessToken(params: {
   userId?: string;
   name: string;
   expirationDays: number | null;
+  /** Read-only unless this is exactly true. */
+  canWrite?: boolean;
 }): Promise<CreateTokenResult> {
   try {
     const user = await requireUser();
@@ -63,6 +65,7 @@ export async function createPersonalAccessToken(params: {
         tokenHash,
         tokenPrefix,
         lastFour,
+        canWrite: params.canWrite === true,
         userId,
         expiresAt,
       },

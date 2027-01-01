@@ -442,6 +442,9 @@ model PersonalAccessToken {
   tokenHash   String    @unique
   tokenPrefix String
   lastFour    String
+  // Whether the token may change anything, or only read. Off for tokens made
+  // before this existed: nothing could write with a token then.
+  canWrite    Boolean   @default(false)
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt   DateTime?

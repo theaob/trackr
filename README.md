@@ -204,7 +204,11 @@
   - Optional **public projects**: a project can grant read-only access to
     visitors with no account.
   - Optional OIDC single sign-on with real ID token signature verification.
-  - Personal access tokens for the REST API, scoped to the owner's projects.
+  - Personal access tokens for the REST API and for Claude, scoped to the
+    owner's projects, each read-only or read and write.
+- 🤖 **Claude access (MCP)**: connect Claude to Tamam and ask it to assign
+  issues to people, create and update them, comment, or find them. See
+  [Connecting Claude](#-connecting-claude-mcp).
 - ⚙️ **Project Settings**: a list of sections down the left: Details,
   Components, Custom fields, Members, Roles, Visibility, Workflow and Webhooks.
   Members and roles are tables edited in place. A section with unsaved changes
@@ -444,6 +448,51 @@ old volume with `docker volume rm <project>_trackr_data`.
 
 A `docker run` install only needs the image name changed to `tamam`; keep
 passing your existing volume with `-v`.
+
+## 🤖 Connecting Claude (MCP)
+
+Tamam has an [MCP](https://modelcontextprotocol.io) server built in, at
+`/api/mcp`. Claude, or any other MCP client that speaks Streamable HTTP, can use
+it to work with your issues: *"Assign the unassigned bugs in APOLLO to whoever
+has the least open work."*
+
+1. From the account menu, open **Personal access tokens** and create a token.
+   Choose **Read and write** to let Claude assign and change things; a
+   **Read only** token can only look. Tokens made before 0.44.0 are read-only.
+2. Connect with it:
+
+   **Claude Code** — the token dialog shows this command ready to paste. It works
+   with any address your computer can reach, `localhost` included:
+
+   ```bash
+   claude mcp add --transport http tamam https://<your-host>/api/mcp \
+     --header "Authorization: Bearer tamam_pat_..."
+   ```
+
+   Add `--scope user` to have it in every directory, not only the current one.
+
+   **Claude on the web, desktop and mobile** — add a custom connector with the
+   URL `https://<your-host>/api/mcp`, choose **API key** as the sign-in method
+   and **Authorization: Bearer** as the header, and paste the token. Claude
+   connects from Anthropic's servers, so Tamam has to be reachable from the
+   internet over HTTPS on port 443. A connector shared with a team acts as the
+   token's owner for everyone who uses it.
+
+| Tool | What it does |
+| --- | --- |
+| `list_projects` | The projects you can see. |
+| `get_project` | Who is on a project and how much open work each has, its statuses, sprints and versions. |
+| `search_issues` | Find issues with TQL. |
+| `get_issue` | One issue in full, with its latest comments. |
+| `assign_issues` | Assign up to 50 issues to someone, or unassign them. |
+| `create_issue` | Create an issue. |
+| `update_issue` | Change its fields, including status, sprint and dates. |
+| `add_comment` | Comment on it. |
+
+The last four need a read and write token. Claude acts as the token's owner: it
+has the same permissions, follows the project's workflow, and sends the same
+notifications and webhooks. It can't delete anything. Revoke the token to cut
+it off.
 
 ## ⬆️ Webhook headers
 

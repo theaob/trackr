@@ -8,6 +8,7 @@ import { dataDir } from "@/lib/paths";
 import { PUBLIC_USER_SELECT, SessionUser } from "@/lib/auth/publicUser";
 import { ensureInstanceAdminExists } from "@/lib/auth/instanceAdmin";
 import { settingOn } from "@/lib/env";
+import { actingUser } from "@/lib/auth/actingUser";
 
 export { PUBLIC_USER_SELECT };
 export type { SessionUser };
@@ -101,13 +102,22 @@ function readToken(token: string | undefined): { userId: string; sessionVersion:
 }
 
 /**
- * The signed-in user for this request, or null.
+ * The user this request acts for, or null: the owner of the access token when
+ * the work is running under one (see actingUser), otherwise whoever the session
+ * cookie signs in.
+ */
+export async function getCurrentUser(): Promise<SessionUser | null> {
+  return actingUser() ?? getSessionUser();
+}
+
+/**
+ * The user the session cookie signs in, or null.
  *
  * Cached per request so the many callers in a single render share one query.
  * The user is always re-read from the database, so a deleted account loses
  * access immediately rather than at cookie expiry.
  */
-export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
+const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const token = readToken((await cookies()).get(SESSION_COOKIE)?.value);
   if (!token) return null;
 

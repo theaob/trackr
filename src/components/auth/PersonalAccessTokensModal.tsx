@@ -25,6 +25,11 @@ interface PersonalAccessTokensModalProps {
 
 type ModalView = "list" | "create" | "created";
 
+const ACCESS_OPTIONS = [
+  { value: "read", label: "Read only" },
+  { value: "write", label: "Read and write" },
+];
+
 const EXPIRATION_OPTIONS = [
   { value: 30, label: "30 days" },
   { value: 60, label: "60 days" },
@@ -48,14 +53,14 @@ export default function PersonalAccessTokensModal({
   // Creation State
   const [tokenName, setTokenName] = useState("");
   const [expirationDays, setExpirationDays] = useState<number>(90);
+  const [canWrite, setCanWrite] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   // Success State
   const [newlyCreatedToken, setNewlyCreatedToken] = useState<string | null>(null);
   const [newlyCreatedData, setNewlyCreatedData] = useState<PersonalAccessToken | null>(null);
-  const [hasCopied, setHasCopied] = useState(false);
-  const [hasCopiedCurl, setHasCopiedCurl] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
 
   const userId = currentUser?.id;
   const loadTokens = useCallback(async () => {
@@ -95,6 +100,7 @@ export default function PersonalAccessTokensModal({
         userId: currentUser.id,
         name: tokenName.trim(),
         expirationDays: expirationDays === 0 ? null : expirationDays,
+        canWrite,
       });
 
       if (res.success && res.token && res.tokenData) {
@@ -104,6 +110,7 @@ export default function PersonalAccessTokensModal({
         setView("created");
         setTokenName("");
         setExpirationDays(90);
+        setCanWrite(false);
       } else {
         setCreateError(res.error || "Failed to generate token");
       }
@@ -150,15 +157,10 @@ export default function PersonalAccessTokensModal({
     }
   };
 
-  const copyToClipboard = (text: string, isCurl = false) => {
+  const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
-    if (isCurl) {
-      setHasCopiedCurl(true);
-      setTimeout(() => setHasCopiedCurl(false), 2500);
-    } else {
-      setHasCopied(true);
-      setTimeout(() => setHasCopied(false), 2500);
-    }
+    setCopied(text);
+    setTimeout(() => setCopied((current) => (current === text ? null : current)), 2500);
   };
 
   const getTokenStatus = (t: PersonalAccessToken) => {
@@ -178,6 +180,13 @@ export default function PersonalAccessTokensModal({
   };
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const curl = newlyCreatedToken ? `curl -H "Authorization: Bearer ${newlyCreatedToken}" ${origin}/api/v1/auth/verify` : "";
+  const claudeCommand = newlyCreatedToken
+    ? `claude mcp add --transport http tamam ${origin}/api/mcp --header "Authorization: Bearer ${newlyCreatedToken}"`
+    : "";
+  const snippets = [
+    { title: "Connect Claude Code", text: claudeCommand },
+    { title: "Try it with curl", text: curl },
+  ];
 
   const titles: Record<ModalView, string> = {
     list: "Personal access tokens",
@@ -207,7 +216,7 @@ export default function PersonalAccessTokensModal({
       <DialogContent
         size={view === "list" ? "xl" : "md"}
         title={titles[view]}
-        description={view === "list" ? "Tokens let scripts, integrations and developer tools use the Tamam API as you." : undefined}
+        description={view === "list" ? "Tokens let Claude, scripts and developer tools use Tamam as you." : undefined}
         footer={footers[view]}
       >
         {view === "list" && (
@@ -231,7 +240,7 @@ export default function PersonalAccessTokensModal({
               <div className="rounded-card border border-dashed border-subtle px-4 py-12 text-center">
                 <KeyRound className="mx-auto mb-2 h-8 w-8 text-muted" aria-hidden="true" />
                 <p className="text-[13px] font-medium text-ink">No tokens yet</p>
-                <p className="mx-auto mt-1 max-w-sm text-xs text-muted">Create one to use the Tamam API from your editor, CI or scripts.</p>
+                <p className="mx-auto mt-1 max-w-sm text-xs text-muted">Create one to connect Claude, or to use the Tamam API from CI or scripts.</p>
               </div>
             ) : (
               <div className="overflow-x-auto rounded-control border border-subtle">
@@ -255,7 +264,7 @@ export default function PersonalAccessTokensModal({
                         <tr key={token.id}>
                           <td className="px-3 py-2">
                             <span className="font-medium">{token.name}</span>
-                            <span className="block text-[11px] text-muted">Created {format(new Date(token.createdAt), "MMM d, yyyy")}</span>
+                            <span className="block text-[11px] text-muted">{token.canWrite ? "Read and write" : "Read only"} · Created {format(new Date(token.createdAt), "MMM d, yyyy")}</span>
                           </td>
                           <td className="px-3 py-2 font-mono text-[11px] text-ink-2">
                             {token.tokenPrefix}••••••••{token.lastFour}
@@ -297,14 +306,17 @@ export default function PersonalAccessTokensModal({
 
         {view === "create" && (
           <form id="token-form" onSubmit={handleCreateSubmit} noValidate className="space-y-4">
-            <p className="text-xs text-muted">A token works like a password for the API. You can give it an expiry date and revoke it at any time.</p>
+            <p className="text-xs text-muted">A token works like a password. You can give it an expiry date and revoke it at any time.</p>
             {createError && (
               <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-xs text-danger">
                 {createError}
               </p>
             )}
             <Field label="Name" required hint="What it's for, so you can recognise it later.">
-              <Input placeholder="GitHub Actions, VS Code, export script" value={tokenName} onChange={(e) => setTokenName(e.target.value)} autoFocus />
+              <Input placeholder="Claude, GitHub Actions, export script" value={tokenName} onChange={(e) => setTokenName(e.target.value)} autoFocus />
+            </Field>
+            <Field label="Access" hint="Read and write lets Claude create, assign and edit issues and comment in your name.">
+              <Select value={canWrite ? "write" : "read"} onChange={(v) => setCanWrite(v === "write")} options={ACCESS_OPTIONS} />
             </Field>
             <Field label="Expires after">
               <Select
@@ -332,26 +344,28 @@ export default function PersonalAccessTokensModal({
               <div className="flex gap-2">
                 <Input readOnly value={newlyCreatedToken} className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
                 <Button variant="primary" onClick={() => copyToClipboard(newlyCreatedToken)}>
-                  {hasCopied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
-                  {hasCopied ? "Copied" : "Copy"}
+                  {copied === newlyCreatedToken ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {copied === newlyCreatedToken ? "Copied" : "Copy"}
                 </Button>
               </div>
             </Field>
             <p className="text-xs text-ink-2">
-              Expires:{" "}
+              Access: <span className="font-medium text-ink">{newlyCreatedData?.canWrite ? "read and write" : "read only"}</span>. Expires:{" "}
               <span className="font-medium text-ink">
                 {newlyCreatedData?.expiresAt ? format(new Date(newlyCreatedData.expiresAt), "MMMM d, yyyy") : "never"}
               </span>
             </p>
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-ink-2">Try it with curl</p>
-              <div className="relative overflow-x-auto rounded-control bg-surface-sunk p-3 font-mono text-[11px] text-ink">
-                <pre className="pr-20">{curl}</pre>
-                <Button size="sm" className="absolute right-2 top-2" onClick={() => copyToClipboard(curl, true)}>
-                  {hasCopiedCurl ? "Copied" : "Copy"}
-                </Button>
+            {snippets.map(({ title, text }) => (
+              <div key={title} className="space-y-1.5">
+                <p className="text-xs font-medium text-ink-2">{title}</p>
+                <div className="flex items-start gap-2 rounded-control bg-surface-sunk p-3">
+                  <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11px] text-ink">{text}</pre>
+                  <Button size="sm" aria-label={`Copy: ${title}`} onClick={() => copyToClipboard(text)}>
+                    {copied === text ? "Copied" : "Copy"}
+                  </Button>
+                </div>
               </div>
-            </div>
+            ))}
           </div>
         )}
       </DialogContent>

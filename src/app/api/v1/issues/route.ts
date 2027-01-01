@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { validatePersonalAccessToken } from "@/lib/auth/tokens";
+import { authenticateBearer } from "@/lib/auth/bearer";
 import { accessibleProjectIds, teamProjectIds } from "@/lib/auth/guards";
-import { clientAddressFrom, tokenByClient, tooManyAttemptsMessage } from "@/lib/auth/attemptLimiter";
 import prisma from "@/lib/db";
 import { TQLParser } from "@/lib/tql/parser";
 import { TQLCompiler } from "@/lib/tql/compiler";
@@ -12,30 +11,9 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return NextResponse.json(
-      { error: "Unauthorized. Please provide a Bearer Personal Access Token." },
-      { status: 401 }
-    );
-  }
-
-  const client = clientAddressFrom(request.headers);
-  const wait = client ? tokenByClient.retryAfterMs(client) : 0;
-  if (wait > 0) {
-    return NextResponse.json(
-      { error: tooManyAttemptsMessage(wait) },
-      { status: 429, headers: { "Retry-After": String(Math.ceil(wait / 1000)) } }
-    );
-  }
-
-  const token = authHeader.slice("Bearer ".length).trim();
-  const auth = await validatePersonalAccessToken(token);
-
+  const auth = await authenticateBearer(request);
   if (!auth.valid) {
-    if (client) tokenByClient.recordFailure(client);
-    return NextResponse.json({ error: auth.error }, { status: 401 });
+    return NextResponse.json({ error: auth.error }, { status: auth.status, headers: auth.headers });
   }
 
   // A token carries its owner's access and no more: the query is confined to
