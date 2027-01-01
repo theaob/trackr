@@ -30,7 +30,7 @@ vi.mock("@/lib/auth/session", async () => {
 
 import prisma from "@/lib/db";
 import { seedDefaultWorkflow } from "@/lib/workflow";
-import { updateIssueStatusAndOrder, updateIssue } from "@/lib/actions/issues";
+import { getIssueByKeyOrId, updateIssueStatusAndOrder, updateIssue } from "@/lib/actions/issues";
 import { addComment } from "@/lib/actions/comments";
 import { completeSprint, moveIssueToSprint } from "@/lib/actions/sprints";
 import { removeProjectMember } from "@/lib/actions/access";
@@ -134,6 +134,88 @@ describe("status changes reach the assignee and watchers on every path (AUDIT-22
     expect((await completeSprint(s.id)).success).toBe(true);
     // Only the issue that actually changed status.
     expect(await inbox(watcherId)).toEqual([`${open.key} moved to Backlog`]);
+  });
+});
+
+describe("dragging a card to another lane is an edit like any other", () => {
+  it("tells the new assignee and records who did it", async () => {
+    const i = await issue("TODO");
+    const res = await updateIssueStatusAndOrder(i.id, "TODO", 0, undefined, { assigneeId: leaverId, priority: "HIGHEST" });
+    expect(res.success).toBe(true);
+    expect(await inbox(leaverId)).toEqual([`You were assigned to ${i.key}`]);
+    const log = await prisma.activityLog.findMany({ where: { issueId: i.id }, orderBy: { action: "asc" } });
+    expect(log.map((l) => [l.action, l.oldValue, l.newValue, l.userId])).toEqual([
+      ["ASSIGNMENT_CHANGED", assigneeId, leaverId, adminId],
+      ["PRIORITY_CHANGED", "MEDIUM", "HIGHEST", adminId],
+    ]);
+  });
+
+  it("doesn't notify or log when the lane stays the same", async () => {
+    const i = await issue("TODO");
+    expect((await updateIssueStatusAndOrder(i.id, "TODO", 3, undefined, { assigneeId })).success).toBe(true);
+    expect(await inbox(assigneeId)).toEqual([]);
+    expect(await prisma.activityLog.count({ where: { issueId: i.id } })).toBe(0);
+  });
+
+  it("needs permission to edit issues, not just to move them", async () => {
+    const mover = await prisma.user.create({ data: { name: "mover", email: "mover@x.dev" } });
+    const role = await prisma.customRole.create({
+      data: { projectId, name: "Mover", permissions: JSON.stringify(["VIEW_PROJECT", "MOVE_ISSUE"]) },
+    });
+    await prisma.projectMember.create({
+      data: { projectId, userId: mover.id, role: "Mover", customRoleId: role.id },
+    });
+    const i = await issue("TODO");
+    session.userId = mover.id;
+
+    for (const change of [{ assigneeId: leaverId }, { assigneeId: null }, { priority: "HIGHEST" as const }]) {
+      expect((await updateIssueStatusAndOrder(i.id, "IN_PROGRESS", 0, undefined, change)).success).toBe(false);
+    }
+    expect(await prisma.issue.findUnique({ where: { id: i.id } })).toMatchObject({
+      assigneeId,
+      priority: "MEDIUM",
+      status: "TODO",
+    });
+
+    // Moving within a lane is still theirs to do.
+    expect((await updateIssueStatusAndOrder(i.id, "IN_PROGRESS", 0, undefined, {})).success).toBe(true);
+  });
+
+  it("can't put an issue under its own child", async () => {
+    const parent = await issue();
+    const child = await issue();
+    await prisma.issue.update({ where: { id: child.id }, data: { parentId: parent.id } });
+    const res = await updateIssueStatusAndOrder(parent.id, "TODO", 0, undefined, { parentId: child.id });
+    expect(res).toMatchObject({ success: false, error: expect.stringContaining("circular") });
+  });
+});
+
+describe("links to issues in other projects", () => {
+  it("are shown only to people who can open them", async () => {
+    const secretProject = await prisma.project.create({ data: { name: "Secret", key: "SEC", leadId: adminId } });
+    await prisma.projectMember.create({ data: { projectId: secretProject.id, userId: adminId, role: "ADMIN" } });
+    const [a, b] = await Promise.all(
+      [1, 2].map((k) =>
+        prisma.issue.create({ data: { key: `SEC-${k}`, title: `Secret ${k}`, status: "TODO", projectId: secretProject.id } })
+      )
+    );
+    const i = await issue();
+    const sibling = await issue();
+    await prisma.issueLink.createMany({
+      data: [
+        { type: "BLOCKS", sourceId: i.id, targetId: a.id },
+        { type: "BLOCKS", sourceId: b.id, targetId: i.id },
+        { type: "BLOCKS", sourceId: i.id, targetId: sibling.id },
+      ],
+    });
+    const linked = async () => {
+      const seen = (await getIssueByKeyOrId(i.key))!;
+      return [...seen.linksAsSource.map((l) => l.target.key), ...seen.linksAsTarget.map((l) => l.source.key)].sort();
+    };
+
+    expect(await linked()).toEqual([sibling.key, "SEC-1", "SEC-2"].sort());
+    session.userId = watcherId;
+    expect(await linked()).toEqual([sibling.key]);
   });
 });
 

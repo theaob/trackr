@@ -3,7 +3,7 @@
 import prisma from "@/lib/db";
 import { attachStatusColors } from "@/lib/statusColorLookup";
 import { revalidatePath } from "next/cache";
-import { triggerWebhooks } from "./webhooks";
+import { triggerWebhooks } from "@/lib/webhookEvents";
 import {
   accessibleProjectIds,
   canAccessProject,

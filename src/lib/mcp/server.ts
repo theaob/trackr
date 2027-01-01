@@ -254,7 +254,7 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
     },
     guarded(async ({ issue: key }: { issue: string }) => {
       const { id } = await findIssue(user, key);
-      const [issue, visible] = await Promise.all([getIssueByKeyOrId(id), accessibleProjectIds(user.id)]);
+      const issue = await getIssueByKeyOrId(id);
       if (!issue) throw new ToolError(`No issue "${key}".`);
       const next = await getSpotlightIssueActions(issue.key);
       const brief = (i: { key: string; title: string; status: string }) => ({ key: i.key, title: i.title, status: i.status });
@@ -279,13 +279,10 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
         description: issue.description,
         parent: issue.parent && { key: issue.parent.key, title: issue.parent.title },
         children: issue.children.map((c) => ({ ...brief(c), assignee: c.assignee?.name ?? null })),
-        // A link can lead to a project this person can't open.
         links: [
           ...issue.linksAsSource.map((l) => ({ type: describeIssueLink(l.type, "outward"), issue: l.target })),
           ...issue.linksAsTarget.map((l) => ({ type: describeIssueLink(l.type, "inward"), issue: l.source })),
-        ]
-          .filter((l) => visible.includes(l.issue.projectId))
-          .map((l) => ({ type: l.type, ...brief(l.issue) })),
+        ].map((l) => ({ type: l.type, ...brief(l.issue) })),
         commentCount: issue._count.comments,
         latestComments: issue.comments.slice(0, 20).map((c) => ({
           author: c.author.name,

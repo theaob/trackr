@@ -3,7 +3,7 @@
 import prisma from "@/lib/db";
 import { VersionStatus } from "@/types";
 import { revalidatePath } from "next/cache";
-import { triggerWebhooks } from "./webhooks";
+import { triggerWebhooks } from "@/lib/webhookEvents";
 import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
 import {
   projectIdForVersion,

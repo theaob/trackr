@@ -2,7 +2,7 @@
 
 import prisma from "@/lib/db";
 import { revalidatePath } from "next/cache";
-import { triggerWebhooks } from "./webhooks";
+import { triggerWebhooks } from "@/lib/webhookEvents";
 import {
   projectIdForAttachment,
   projectIdForIssue,

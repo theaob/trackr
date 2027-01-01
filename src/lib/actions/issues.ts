@@ -5,7 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { priorityPage } from "@/lib/prioritySort";
 import { IssueStatus, IssueType, PriorityLevel, WebhookActor, WebhookChangelogItem } from "@/types";
 import { revalidatePath } from "next/cache";
-import { triggerWebhooks } from "./webhooks";
+import { triggerWebhooks } from "@/lib/webhookEvents";
 import { issueLink, notifyStatusChange, notifyUsers } from "@/lib/notify";
 import { deleteIssueAttachmentDir } from "@/lib/attachmentStorage";
 import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
@@ -253,15 +253,19 @@ export async function getIssueByKeyOrId(keyOrId: string) {
     if (!issue) return null;
     await requireProjectAccess(issue.projectId);
 
-    // Linked issues can live in other projects; color their statuses by their own workflow.
+    // Linked issues can live in other projects: leave out the ones this reader
+    // couldn't open, and color the rest by their own workflow.
+    const readable = new Set(await accessibleProjectIds((await getCurrentUser())?.id ?? null));
+    const asSource = issue.linksAsSource.filter((l) => readable.has(l.target.projectId));
+    const asTarget = issue.linksAsTarget.filter((l) => readable.has(l.source.projectId));
     const [targets, sources] = await Promise.all([
-      attachStatusColors(issue.linksAsSource.map((l) => l.target)),
-      attachStatusColors(issue.linksAsTarget.map((l) => l.source)),
+      attachStatusColors(asSource.map((l) => l.target)),
+      attachStatusColors(asTarget.map((l) => l.source)),
     ]);
     return {
       ...issue,
-      linksAsSource: issue.linksAsSource.map((l, i) => ({ ...l, target: targets[i] })),
-      linksAsTarget: issue.linksAsTarget.map((l, i) => ({ ...l, source: sources[i] })),
+      linksAsSource: asSource.map((l, i) => ({ ...l, target: targets[i] })),
+      linksAsTarget: asTarget.map((l, i) => ({ ...l, source: sources[i] })),
     };
   } catch (error) {
     console.error("Failed to fetch issue by key or id:", error);
@@ -826,6 +830,125 @@ async function validateIssueRelations(
   return {};
 }
 
+/** Why an issue can't have this parent, or null when it can. */
+async function parentCycleError(issueId: string, parentId: string): Promise<string | null> {
+  if (parentId === issueId) return "An issue cannot be its own parent";
+  let ancestorId: string | null = parentId;
+  while (ancestorId) {
+    if (ancestorId === issueId) return "Cannot set a child or descendant as parent (circular hierarchy)";
+    const ancestor: { parentId: string | null } | null = await prisma.issue.findUnique({
+      where: { id: ancestorId },
+      select: { parentId: true },
+    });
+    ancestorId = ancestor?.parentId ?? null;
+  }
+  return null;
+}
+
+interface AssignmentState {
+  priority: string;
+  assigneeId: string | null;
+  assignee: { id: string; name: string } | null;
+}
+
+/**
+ * Record a new assignee or priority and tell the new assignee. Used by every
+ * path that can change them: an issue's own fields, and a card dragged to
+ * another lane.
+ */
+async function recordAssignmentChanges(
+  before: AssignmentState & { id: string; key: string; title: string; projectId: string; project: { key: string } },
+  after: AssignmentState,
+  actorId: string
+) {
+  if (after.priority !== before.priority) {
+    await prisma.activityLog.create({
+      data: {
+        issueId: before.id,
+        userId: actorId,
+        action: "PRIORITY_CHANGED",
+        field: "priority",
+        oldValue: before.priority,
+        newValue: after.priority,
+      },
+    });
+  }
+
+  if (after.assigneeId !== before.assigneeId) {
+    await prisma.activityLog.create({
+      data: {
+        issueId: before.id,
+        userId: actorId,
+        action: "ASSIGNMENT_CHANGED",
+        field: "assignee",
+        oldValue: before.assigneeId || "Unassigned",
+        newValue: after.assigneeId || "Unassigned",
+      },
+    });
+
+    await notifyUsers(
+      before.projectId,
+      [after.assigneeId],
+      {
+        title: `You were assigned to ${before.key}`,
+        message: before.title,
+        link: issueLink(before.project.key, before.key),
+      },
+      [actorId]
+    );
+  }
+}
+
+/** The same changes, as webhook changelog entries. */
+function assignmentChangelog(before: AssignmentState, after: AssignmentState): WebhookChangelogItem[] {
+  const changelog: WebhookChangelogItem[] = [];
+  if (after.priority !== before.priority) {
+    changelog.push({
+      field: "priority",
+      fieldId: "priority",
+      from: before.priority,
+      fromString: before.priority,
+      to: after.priority,
+      toString: after.priority,
+    });
+  }
+  if (after.assigneeId !== before.assigneeId) {
+    changelog.push({
+      field: "assignee",
+      fieldId: "assignee",
+      from: before.assignee?.id || null,
+      fromString: before.assignee?.name || "Unassigned",
+      to: after.assignee?.id || null,
+      toString: after.assignee?.name || "Unassigned",
+    });
+  }
+  return changelog;
+}
+
+/** Send the webhook events for those changes; `issue:updated` is the caller's. */
+function triggerAssignmentWebhooks(
+  before: AssignmentState & { projectId: string },
+  after: AssignmentState & { id: string },
+  options: { actor: WebhookActor; changelog: WebhookChangelogItem[] }
+) {
+  if (after.assigneeId !== before.assigneeId) {
+    triggerWebhooks(
+      "issue:assigned",
+      { issue: after, previousAssignee: before.assignee, newAssignee: after.assignee },
+      before.projectId,
+      { ...options, issueId: after.id }
+    );
+  }
+  if (after.priority !== before.priority) {
+    triggerWebhooks(
+      "issue:priority_changed",
+      { issue: after, fromPriority: before.priority, toPriority: after.priority },
+      before.projectId,
+      { ...options, issueId: after.id }
+    );
+  }
+}
+
 export async function updateIssue(
   id: string,
   data: {
@@ -886,20 +1009,8 @@ export async function updateIssue(
     if (related.error) return { success: false, error: related.error };
 
     if (data.parentId) {
-      if (data.parentId === id) {
-        return { success: false, error: "An issue cannot be its own parent" };
-      }
-      let checkParentId: string | null = data.parentId;
-      while (checkParentId) {
-        if (checkParentId === id) {
-          return { success: false, error: "Cannot set a child or descendant as parent (circular hierarchy)" };
-        }
-        const p: { parentId: string | null } | null = await prisma.issue.findUnique({
-          where: { id: checkParentId },
-          select: { parentId: true },
-        });
-        checkParentId = p?.parentId ?? null;
-      }
+      const cycle = await parentCycleError(id, data.parentId);
+      if (cycle) return { success: false, error: cycle };
     }
 
     const actorId = user.id;
@@ -983,42 +1094,7 @@ export async function updateIssue(
         });
       }
 
-      if (data.priority && data.priority !== existing.priority) {
-        await prisma.activityLog.create({
-          data: {
-            issueId: id,
-            userId: actorId,
-            action: "PRIORITY_CHANGED",
-            field: "priority",
-            oldValue: existing.priority,
-            newValue: data.priority,
-          },
-        });
-      }
-
-      if (data.assigneeId !== undefined && data.assigneeId !== existing.assigneeId) {
-        await prisma.activityLog.create({
-          data: {
-            issueId: id,
-            userId: actorId,
-            action: "ASSIGNMENT_CHANGED",
-            field: "assignee",
-            oldValue: existing.assigneeId || "Unassigned",
-            newValue: data.assigneeId || "Unassigned",
-          },
-        });
-
-        await notifyUsers(
-          projectId,
-          [data.assigneeId],
-          {
-            title: `You were assigned to ${existing.key}`,
-            message: existing.title,
-            link: issueLink(existing.project.key, existing.key),
-          },
-          [actorId]
-        );
-      }
+      await recordAssignmentChanges(existing, updated, actorId);
 
       // People newly mentioned in the description hear about it.
       if (data.description !== undefined && data.description !== existing.description && data.description) {
@@ -1054,27 +1130,7 @@ export async function updateIssue(
       });
     }
 
-    if (data.priority !== undefined && data.priority !== existing.priority) {
-      changelog.push({
-        field: "priority",
-        fieldId: "priority",
-        from: existing.priority,
-        fromString: existing.priority,
-        to: updated.priority,
-        toString: updated.priority,
-      });
-    }
-
-    if (data.assigneeId !== undefined && data.assigneeId !== existing.assigneeId) {
-      changelog.push({
-        field: "assignee",
-        fieldId: "assignee",
-        from: existing.assignee?.id || null,
-        fromString: existing.assignee?.name || "Unassigned",
-        to: updated.assignee?.id || null,
-        toString: updated.assignee?.name || "Unassigned",
-      });
-    }
+    changelog.push(...assignmentChangelog(existing, updated));
 
     if (data.title !== undefined && data.title !== existing.title) {
       changelog.push({
@@ -1118,23 +1174,7 @@ export async function updateIssue(
       );
     }
 
-    if (data.assigneeId !== undefined && data.assigneeId !== existing.assigneeId) {
-      triggerWebhooks(
-        "issue:assigned",
-        { issue: updated, previousAssignee: existing.assignee, newAssignee: updated.assignee },
-        existing.projectId,
-        { actor, changelog, issueId: updated.id }
-      );
-    }
-
-    if (data.priority !== undefined && data.priority !== existing.priority) {
-      triggerWebhooks(
-        "issue:priority_changed",
-        { issue: updated, fromPriority: existing.priority, toPriority: updated.priority },
-        existing.projectId,
-        { actor, changelog, issueId: updated.id }
-      );
-    }
+    triggerAssignmentWebhooks(existing, updated, { actor, changelog });
 
     triggerWebhooks(
       "issue:updated",
@@ -1178,12 +1218,19 @@ export async function updateIssueStatusAndOrder(
 
     const existing = await prisma.issue.findUnique({
       where: { id: issueId },
-      include: { project: true },
+      include: { project: true, assignee: USER_SELECT },
     });
 
     if (!existing) throw new Error("Issue not found");
 
     if (extraData) {
+      // Dropping a card in another lane edits the field the lanes group by,
+      // which takes the same permission as editing it on the issue.
+      const editsFields = (["assigneeId", "parentId", "priority"] as const).some(
+        (field) => extraData[field] !== undefined && extraData[field] !== existing[field]
+      );
+      if (editsFields) await requireProjectPermission(projectId, "EDIT_ISSUE");
+
       const related = await validateIssueRelations(projectId, {
         parentId: extraData.parentId !== existing.parentId ? extraData.parentId : null,
         assigneeId:
@@ -1194,6 +1241,11 @@ export async function updateIssueStatusAndOrder(
             : null,
       });
       if (related.error) return { success: false, error: related.error };
+
+      if (extraData.parentId) {
+        const cycle = await parentCycleError(issueId, extraData.parentId);
+        if (cycle) return { success: false, error: cycle };
+      }
     }
 
     const statusChanged = existing.status !== newStatus;
@@ -1299,6 +1351,8 @@ export async function updateIssueStatusAndOrder(
       });
     }
 
+    await recordAssignmentChanges(existing, updated, actorId);
+
     revalidateProjectRoutes(existing.project.key);
 
     const actor: WebhookActor = {
@@ -1309,7 +1363,7 @@ export async function updateIssueStatusAndOrder(
     };
     const changelog: WebhookChangelogItem[] = [];
 
-    if (existing.status !== newStatus) {
+    if (statusChanged) {
       changelog.push({
         field: "status",
         fieldId: "status",
@@ -1318,7 +1372,10 @@ export async function updateIssueStatusAndOrder(
         to: newStatus,
         toString: newStatus,
       });
+    }
+    changelog.push(...assignmentChangelog(existing, updated));
 
+    if (statusChanged) {
       triggerWebhooks(
         "issue:transitioned",
         { issue: updated, fromStatus: existing.status, toStatus: newStatus },
@@ -1326,6 +1383,8 @@ export async function updateIssueStatusAndOrder(
         { actor, changelog, issueId: updated.id }
       );
     }
+
+    triggerAssignmentWebhooks(existing, updated, { actor, changelog });
 
     triggerWebhooks(
       "issue:updated",
