@@ -9,7 +9,8 @@ import { addComment } from "@/lib/actions/comments";
 import { createIssue, getIssueByKeyOrId, getPaginatedIssues, updateIssue } from "@/lib/actions/issues";
 import { getSpotlightIssueActions } from "@/lib/actions/search";
 import { getSprintOptions } from "@/lib/actions/sprints";
-import { calendarDateKey } from "@/lib/calendarDate";
+import { addIssuesToVersion, createVersion, releaseVersion, updateVersion } from "@/lib/actions/versions";
+import { calendarDateKey, todayKey } from "@/lib/calendarDate";
 import { describeIssueLink } from "@/lib/issueLinks";
 import { issueHref } from "@/lib/issueUrls";
 import { checkTql } from "@/lib/tql/unsupported";
@@ -37,6 +38,7 @@ import {
 const TYPES = ["EPIC", "STORY", "TASK", "BUG", "SUBTASK"] as const;
 const PRIORITIES = ["LOWEST", "LOW", "MEDIUM", "HIGH", "HIGHEST"] as const;
 const MAX_ASSIGN = 50;
+const MAX_VERSION_ISSUES = 100;
 
 const TQL_HELP = `TQL is JQL-like. Fields: project, key, type, status, priority, assignee, reporter, sprint, version, parent, label, component, statusCategory (todo, in_progress or done: works across projects), storyPoints, created, updated, dueDate, summary, description, text.
 Operators: = != IN, NOT IN, < <= > >= (priority, points, dates), ~ (contains; summary, description, text), IS EMPTY, IS NOT EMPTY; combine with AND, OR, NOT and parentheses, then ORDER BY.
@@ -47,6 +49,8 @@ Example: project = APOLLO AND assignee IS EMPTY AND status NOT IN ("DONE") ORDER
 const projectKey = z.string().min(1).describe('Project key, such as "APOLLO"');
 const issueKey = z.string().min(1).describe('Issue key, such as "APOLLO-12"');
 const title = z.string().trim().min(1).max(500);
+const versionName = z.string().trim().min(1).max(100);
+const versionIssues = z.array(issueKey).min(1).max(MAX_VERSION_ISSUES);
 const points = z.number().int().min(0).max(1000);
 const date = z
   .string()
@@ -79,6 +83,24 @@ function messageOf(error: unknown): string {
   return "Something went wrong in Tamam. The server log has the details.";
 }
 
+function versionSummary(version: {
+  id: string;
+  name: string;
+  status: string;
+  startDate?: string | Date | null;
+  releaseDate?: string | Date | null;
+}) {
+  return {
+    id: version.id,
+    name: version.name,
+    status: version.status,
+    startDate: calendarDateKey(version.startDate) || null,
+    releaseDate: calendarDateKey(version.releaseDate) || null,
+  };
+}
+
+const releasesPath = (key: string) => `/projects/${encodeURIComponent(key)}/releases`;
+
 /** The issue from an action's result, or its error, thrown. */
 function unwrap<T extends { success: boolean; error?: string }>(result: T): Extract<T, { success: true }> {
   if (!result.success) throw new ToolError(result.error ?? "That didn't work.");
@@ -100,19 +122,37 @@ async function sprintNamed(projectId: string, value: string): Promise<string> {
     if (active.length === 1) return active[0].id;
     if (active.length === 0) throw new ToolError("This project has no active sprint.");
   }
-  return matchNamed(sprints, value, "sprint").id;
+  return matchNamed(sprints, value, "open sprint").id;
 }
 
 function openVersions(projectId: string) {
   return prisma.version.findMany({
     where: { projectId, status: "UNRELEASED" },
-    select: { id: true, name: true, releaseDate: true },
+    select: { id: true, name: true, startDate: true, releaseDate: true, issues: { select: { status: true } } },
     orderBy: { releaseDate: "asc" },
   });
 }
 
 async function versionNamed(projectId: string, value: string): Promise<string> {
-  return matchNamed(await openVersions(projectId), value, "version").id;
+  return matchNamed(await openVersions(projectId), value, "unreleased version").id;
+}
+
+/** Refuses a name already in use, which would leave "version 2.0" meaning two things. */
+async function requireFreeVersionName(projectId: string, name: string, exceptId?: string) {
+  const versions = await prisma.version.findMany({ where: { projectId }, select: { id: true, name: true, status: true } });
+  const taken = versions.find((v) => v.id !== exceptId && v.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (taken) throw new ToolError(`There's already a version called "${taken.name}" (${taken.status.toLowerCase()}).`);
+}
+
+/** Issues by key, all of which have to be in the project. */
+async function issuesIn(user: SessionUser, project: { id: string; key: string }, keys: string[]) {
+  const issues = [];
+  for (const key of new Set(keys.map((k) => k.trim().toUpperCase()))) {
+    const issue = await findIssue(user, key);
+    if (issue.projectId !== project.id) throw new ToolError(`${issue.key} isn't in ${project.key}.`);
+    issues.push(issue);
+  }
+  return issues;
 }
 
 /** undefined stays undefined and null stays null, so "not given" and "clear it" differ. */
@@ -199,7 +239,14 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
           start: s.startDate?.toISOString() ?? null,
           end: s.endDate?.toISOString() ?? null,
         })),
-        versions: versions.map((v) => ({ id: v.id, name: v.name, releaseDate: calendarDateKey(v.releaseDate) || null })),
+        versions: versions.map((v) => ({
+          id: v.id,
+          name: v.name,
+          startDate: calendarDateKey(v.startDate) || null,
+          releaseDate: calendarDateKey(v.releaseDate) || null,
+          issues: v.issues.length,
+          unfinishedIssues: v.issues.filter((i) => !doneNames.includes(i.status)).length,
+        })),
         customFields: customFields.map((f) => ({
           name: f.name,
           type: f.type,
@@ -527,6 +574,166 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
       const { comment } = unwrap(await addComment(issue.id, user.id, text));
       return reply({ issue: issue.key, comment: { id: comment.id, text: comment.content } });
     })
+  );
+
+  server.registerTool(
+    "create_version",
+    {
+      title: "Create a version",
+      description:
+        "Create an unreleased version (a release being planned), optionally with issues in it. Use release_version once it's out.",
+      inputSchema: {
+        project: projectKey,
+        name: versionName,
+        description: z.string().max(10_000).optional(),
+        start_date: date.optional(),
+        release_date: date.optional().describe("When it's planned to be released, YYYY-MM-DD"),
+        issues: versionIssues.optional().describe("Keys of issues to put in it. Each leaves the version it was in."),
+      },
+      annotations: { ...changes, idempotentHint: false },
+    },
+    guarded(
+      async (args: {
+        project: string;
+        name: string;
+        description?: string;
+        start_date?: string;
+        release_date?: string;
+        issues?: string[];
+      }) => {
+        const project = await findProject(user, args.project);
+        await requireProjectPermission(project.id, "MANAGE_VERSIONS");
+        await requireFreeVersionName(project.id, args.name);
+        const issues = await issuesIn(user, project, args.issues ?? []);
+        const { version } = unwrap(
+          await createVersion({
+            projectId: project.id,
+            name: args.name,
+            description: args.description,
+            startDate: args.start_date,
+            releaseDate: args.release_date,
+            issueIds: issues.map((i) => i.id),
+          })
+        );
+        return reply({ ...versionSummary(version), issues: issues.map((i) => i.key), path: releasesPath(project.key) });
+      }
+    )
+  );
+
+  server.registerTool(
+    "update_version",
+    {
+      title: "Update a version",
+      description:
+        "Rename a version, change its description or dates, or add issues to it. Leave out what shouldn't change; null clears a field. To take an issue out, use update_issue.",
+      inputSchema: {
+        project: projectKey,
+        version: z.string().min(1).describe("The version's name or id, released or not"),
+        name: versionName.optional(),
+        description: z.string().max(10_000).nullable().optional(),
+        start_date: date.nullable().optional(),
+        release_date: date.nullable().optional(),
+        add_issues: versionIssues.optional().describe("Issue keys. Each leaves the version it was in."),
+      },
+      annotations: { ...changes, destructiveHint: true, idempotentHint: true },
+    },
+    guarded(
+      async (args: {
+        project: string;
+        version: string;
+        name?: string;
+        description?: string | null;
+        start_date?: string | null;
+        release_date?: string | null;
+        add_issues?: string[];
+      }) => {
+        const { project: key, version: which, add_issues, ...fields } = args;
+        const changesFields = Object.values(fields).some((v) => v !== undefined);
+        if (!changesFields && !add_issues) throw new ToolError("Nothing to change was given.");
+        const project = await findProject(user, key);
+        await requireProjectPermission(project.id, "MANAGE_VERSIONS");
+        const versions = await prisma.version.findMany({ where: { projectId: project.id, status: { not: "ARCHIVED" } } });
+        const found = matchNamed(versions, which, "version");
+        if (args.name) await requireFreeVersionName(project.id, args.name, found.id);
+        const issues = await issuesIn(user, project, add_issues ?? []);
+
+        if (changesFields) {
+          unwrap(
+            await updateVersion(found.id, {
+              name: args.name,
+              description: args.description,
+              startDate: args.start_date,
+              releaseDate: args.release_date,
+            })
+          );
+        }
+        if (issues.length > 0) unwrap(await addIssuesToVersion(found.id, issues.map((i) => i.id)));
+        const version = await prisma.version.findUniqueOrThrow({ where: { id: found.id } });
+        return reply({ ...versionSummary(version), addedIssues: issues.map((i) => i.key), path: releasesPath(project.key) });
+      }
+    )
+  );
+
+  server.registerTool(
+    "release_version",
+    {
+      title: "Release a version",
+      description:
+        "Mark an unreleased version as released. If it has unfinished issues, say what happens to them with unfinished or move_unfinished_to; without either, nothing is released and they are listed, so you can ask.",
+      inputSchema: {
+        project: projectKey,
+        version: z.string().min(1).describe("The unreleased version's name or id"),
+        release_date: date.optional().describe("YYYY-MM-DD. Default: today"),
+        unfinished: z.enum(["keep", "remove"]).optional().describe("Keep unfinished issues in it, or leave them without a version"),
+        move_unfinished_to: z.string().min(1).optional().describe("Another unreleased version's name or id to move them to"),
+      },
+      annotations: { ...changes, destructiveHint: true, idempotentHint: false },
+    },
+    guarded(
+      async (args: {
+        project: string;
+        version: string;
+        release_date?: string;
+        unfinished?: "keep" | "remove";
+        move_unfinished_to?: string;
+      }) => {
+        if (args.unfinished && args.move_unfinished_to) {
+          throw new ToolError("Give unfinished or move_unfinished_to, not both.");
+        }
+        const project = await findProject(user, args.project);
+        await requireProjectPermission(project.id, "MANAGE_VERSIONS");
+        const id = await versionNamed(project.id, args.version);
+        const target = args.move_unfinished_to && (await versionNamed(project.id, args.move_unfinished_to));
+        if (target === id) throw new ToolError("Unfinished issues can't move to the version being released.");
+
+        const unfinished = await prisma.issue.findMany({
+          where: { versionId: id, status: { notIn: await getDoneStatusNames(project.id) } },
+          select: { key: true, title: true, status: true },
+          orderBy: { createdAt: "asc" },
+        });
+        if (unfinished.length > 0 && !args.unfinished && !target) {
+          return reply(
+            {
+              error: `Not released: ${unfinished.length} unfinished. Choose unfinished "keep" or "remove", or move_unfinished_to another version.`,
+              unfinished: unfinished.slice(0, MAX_VERSION_ISSUES),
+            },
+            true
+          );
+        }
+        const { version } = unwrap(
+          await releaseVersion(id, {
+            releaseDate: args.release_date ?? todayKey(),
+            // Undefined leaves them where they are; null takes them out.
+            moveUnresolvedToVersionId: target || (args.unfinished === "remove" ? null : undefined),
+          })
+        );
+        return reply({
+          ...versionSummary(version),
+          unfinishedIssues: unfinished.map((i) => i.key),
+          path: releasesPath(project.key),
+        });
+      }
+    )
   );
 
   return server;

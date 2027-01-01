@@ -107,7 +107,7 @@ export function matchPerson(people: Person[], who: string, user: SessionUser): P
   );
 }
 
-/** One named record (a sprint, a version) from an id or its exact name. */
+/** One named record (an open sprint, a version) from an id or its exact name. */
 export function matchNamed<T extends { id: string; name: string }>(items: T[], value: string, what: string): T {
   const lower = value.trim().toLowerCase();
   const byId = items.find((i) => i.id === value.trim());
@@ -117,7 +117,7 @@ export function matchNamed<T extends { id: string; name: string }>(items: T[], v
   if (matches.length > 1) {
     throw new ToolError(`More than one ${what} is called "${value}". Use an id: ${matches.map((m) => m.id).join(", ")}.`);
   }
-  throw new ToolError(`No open ${what} "${value}". Choose from: ${items.map((i) => i.name).join(", ") || "none"}.`);
+  throw new ToolError(`No ${what} "${value}". Choose from: ${items.map((i) => i.name).join(", ") || "none"}.`);
 }
 
 export type CustomFieldInput = string | number | boolean | string[];

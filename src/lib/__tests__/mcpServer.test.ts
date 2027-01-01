@@ -103,6 +103,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await prisma.issue.deleteMany({});
   await prisma.notification.deleteMany({});
+  await prisma.version.deleteMany({});
   const issue = (key: string, projectId: string, extra = {}) =>
     prisma.issue.create({ data: { key, title: `Title ${key}`, projectId, status: "BACKLOG", reporterId: ids.ada, ...extra } });
   await issue("APOLLO-1", ids.apollo, { storyPoints: 5, assigneeId: ids.samira });
@@ -271,6 +272,9 @@ describe("MCP assigning", () => {
       ["update_issue", { issue: "APOLLO-2", title: "Mine" }],
       ["add_comment", { issue: "APOLLO-2", text: "Hi" }],
       ["create_issue", { project: "APOLLO", title: "New" }],
+      ["create_version", { project: "APOLLO", name: "9.0" }],
+      ["update_version", { project: "APOLLO", version: "9.0", name: "9.1" }],
+      ["release_version", { project: "APOLLO", version: "9.0" }],
     ] as const) {
       const res = await call(client, tool, args);
       expect(res.isError, tool).toBe(true);
@@ -358,5 +362,88 @@ describe("MCP creating and editing", () => {
     const { data } = await call(client, "get_issue", { issue: "APOLLO-1" });
     expect(data.latestComments).toMatchObject([{ author: "Sam Stone", text: "On it, @[Ada Lovelace]" }]);
     expect(await prisma.notification.count({ where: { userId: ids.ada } })).toBe(1);
+  });
+});
+
+describe("MCP versions", () => {
+  const versionOf = async (key: string) =>
+    (await prisma.issue.findUniqueOrThrow({ where: { key }, select: { version: { select: { name: true } } } })).version?.name ?? null;
+
+  it("plans one, with its dates and issues", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const { data } = await call(client, "create_version", {
+      project: "apollo",
+      name: " 2.0 ",
+      description: "The big one",
+      start_date: "2027-01-10",
+      release_date: "2027-02-28",
+      issues: ["APOLLO-1", "apollo-3"],
+    });
+    expect(data).toMatchObject({
+      name: "2.0",
+      status: "UNRELEASED",
+      startDate: "2027-01-10",
+      releaseDate: "2027-02-28",
+      issues: ["APOLLO-1", "APOLLO-3"],
+      path: "/projects/APOLLO/releases",
+    });
+    expect(await versionOf("APOLLO-1")).toBe("2.0");
+    expect((await call(client, "get_project", { project: "APOLLO" })).data.versions).toMatchObject([
+      { name: "2.0", issues: 2, unfinishedIssues: 1 },
+    ]);
+  });
+
+  it("creates nothing when the name is taken, or an issue is another project's or out of sight", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    await call(client, "create_version", { project: "APOLLO", name: "2.0" });
+    for (const [args, why] of [
+      [{ name: "2.0 " }, "already a version"],
+      [{ name: "  " }, ""],
+      [{ name: "3.0", issues: ["APOLLO-1", "OPEN-1"] }, "OPEN-1 isn't in APOLLO"],
+      [{ name: "3.0", issues: ["SECRET-1"] }, 'No issue \\"SECRET-1'],
+    ] as const) {
+      const res = await call(client, "create_version", { project: "APOLLO", ...args });
+      expect(res.isError).toBe(true);
+      expect(JSON.stringify(res.data)).toContain(why);
+    }
+    expect(await prisma.version.count()).toBe(1);
+    expect(await versionOf("APOLLO-1")).toBeNull();
+  });
+
+  it("changes only what's given, and adds issues without dropping the others", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    await call(client, "create_version", { project: "APOLLO", name: "2.0", description: "Keep", release_date: "2027-02-28", issues: ["APOLLO-1"] });
+    const { data } = await call(client, "update_version", {
+      project: "APOLLO",
+      version: "2.0",
+      name: "2.1",
+      release_date: null,
+      add_issues: ["APOLLO-2"],
+    });
+    expect(data).toMatchObject({ name: "2.1", releaseDate: null, addedIssues: ["APOLLO-2"] });
+    expect(await prisma.version.findFirst()).toMatchObject({ name: "2.1", description: "Keep" });
+    expect([await versionOf("APOLLO-1"), await versionOf("APOLLO-2")]).toEqual(["2.1", "2.1"]);
+    expect((await call(client, "update_version", { project: "APOLLO", version: "2.1" })).isError).toBe(true);
+  });
+
+  it("asks about unfinished issues before releasing, then does as told", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const release = (args: object) => call(client, "release_version", { project: "APOLLO", ...args });
+    await call(client, "create_version", { project: "APOLLO", name: "1.0", issues: ["APOLLO-1", "APOLLO-3"] });
+    await call(client, "create_version", { project: "APOLLO", name: "1.1" });
+
+    const asked = await release({ version: "1.0" });
+    expect(asked.isError).toBe(true);
+    expect(asked.data.unfinished).toMatchObject([{ key: "APOLLO-1" }]);
+    expect((await release({ version: "1.0", move_unfinished_to: "1.0" })).isError).toBe(true);
+    expect(await prisma.version.count({ where: { status: "RELEASED" } })).toBe(0);
+
+    const { data } = await release({ version: "1.0", move_unfinished_to: "1.1", release_date: "2027-01-05" });
+    expect(data).toMatchObject({ name: "1.0", status: "RELEASED", releaseDate: "2027-01-05", unfinishedIssues: ["APOLLO-1"] });
+    expect([await versionOf("APOLLO-1"), await versionOf("APOLLO-3")]).toEqual(["1.1", "1.0"]);
+    expect((await release({ version: "1.0" })).data.error).toContain('No unreleased version "1.0"');
+
+    expect((await release({ version: "1.1", unfinished: "remove" })).data.status).toBe("RELEASED");
+    expect(await versionOf("APOLLO-1")).toBeNull();
   });
 });

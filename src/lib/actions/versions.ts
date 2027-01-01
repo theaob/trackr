@@ -93,6 +93,7 @@ export async function createVersion(data: {
 }) {
   try {
     const { user } = await requireProjectPermission(data.projectId, "MANAGE_VERSIONS");
+    if (!data.name?.trim()) return { success: false as const, error: "A version needs a name." };
 
     const project = await prisma.project.findUnique({
       where: { id: data.projectId },
@@ -170,6 +171,10 @@ export async function updateVersion(
       include: { project: true },
     });
     if (!existing) throw new Error("Version not found");
+
+    if (data.name !== undefined && !data.name.trim()) {
+      return { success: false as const, error: "A version needs a name." };
+    }
 
     const updated = await prisma.version.update({
       where: { id },

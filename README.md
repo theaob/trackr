@@ -495,8 +495,11 @@ has the least open work."*
 | `create_issue` | Create an issue, with its custom fields. Required ones must be given. |
 | `update_issue` | Change its fields, including status, sprint and dates. |
 | `add_comment` | Comment on it. |
+| `create_version` | Plan a release, with its dates and issues. |
+| `update_version` | Rename it, change its description or dates, or add issues. |
+| `release_version` | Mark it released. Unfinished issues stay, leave or move to another version, as you choose. |
 
-The last four need a read and write token. Claude acts as the token's owner: it
+Everything from `assign_issues` down needs a read and write token. Claude acts as the token's owner: it
 has the same permissions, follows the project's workflow, and sends the same
 notifications and webhooks. It can't delete anything. Revoke the token to cut
 it off.
