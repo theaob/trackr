@@ -59,8 +59,10 @@ try {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  // With experimental.agentUpgrade: or `next dev` writes an AGENTS.md into the repository.
+  agentRules: false,
   // This machine's own data (session secret, uploads, backups) isn't part of the app.
-  outputFileTracingExcludes: { "/**": ["./data/**/*", "./e2e-data/**/*"] },
+  outputFileTracingExcludes: { "/**": ["./data/**", "./data/.*", "./e2e-data/**", "./e2e-data/.*", "./prisma/*.db", "./.env*"] },
   reactStrictMode: false, // helps with @hello-pangea/dnd animations in development
   env: {
     GIT_COMMIT: commitHash,
@@ -71,7 +73,7 @@ const nextConfig = {
   images: { unoptimized: true },
   // Uploads go through a server action, and Next refuses anything over 1 MB unless told otherwise.
   // The 25 MB a file may be (MAX_ATTACHMENT_SIZE), and room for the form around it.
-  experimental: { serverActions: { bodySizeLimit: "26mb" } },
+  experimental: { serverActions: { bodySizeLimit: "26mb" }, agentUpgrade: false },
   async headers() {
     return [
       {

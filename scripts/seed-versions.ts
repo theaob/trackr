@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
+import { sqliteAdapter } from "./database.cjs";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: sqliteAdapter() });
 
 async function main() {
   console.log("=== 🏷️ Seeding Sample Project Versions & Linking Issues ===");

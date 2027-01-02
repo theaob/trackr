@@ -20,7 +20,7 @@ export default defineConfig({
     // A new database every run, so the app starts in setup mode.
     command:
       "node -e \"require('fs').rmSync('prisma/e2e.db',{force:true});require('fs').rmSync('e2e-data',{recursive:true,force:true})\"" +
-      ` && npx prisma db push --skip-generate && npx next start -p ${PORT}`,
+      ` && npx prisma db push && npx next start -p ${PORT}`,
     url: `http://localhost:${PORT}/login`,
     reuseExistingServer: false,
     timeout: 120_000,

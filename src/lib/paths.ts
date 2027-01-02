@@ -8,7 +8,8 @@ import { setting } from "@/lib/env";
 export function dataDir(): string {
   const configured = setting("DATA_DIR");
   if (configured) return configured;
-  return path.join(process.cwd(), "data");
+  // The comment tells the build these files are found while running, not part of the app.
+  return path.join(/*turbopackIgnore: true*/ process.cwd(), "data");
 }
 
 export function backupDir(): string {

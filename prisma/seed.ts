@@ -1,8 +1,9 @@
 import { PrismaClient } from "@prisma/client";
+import { sqliteAdapter } from "../scripts/database.cjs";
 import crypto from "crypto";
 import { seedDefaultWorkflow } from "@/lib/workflow";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: sqliteAdapter() });
 
 /**
  * Demo accounts need a real credential: sign-in fails closed for users with no

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # 1. Base image – only runtime dependencies (shared by builder & runner)
-FROM node:20-slim AS base
+FROM node:24-slim AS base
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && \
@@ -20,6 +20,8 @@ FROM base AS prisma
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY prisma/schema.prisma ./prisma/schema.prisma
+COPY prisma.config.cjs ./
+COPY scripts/database.cjs ./scripts/database.cjs
 RUN node ./node_modules/prisma/build/index.js generate
 
 # 4. Builder – full build with Next.js cache preserved across builds
@@ -35,15 +37,19 @@ COPY . .
 # admin account, and a seeded one used only when TAMAM_SEED_DEMO=1 opts in.
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV DATABASE_URL="file:/app/prisma/template.db"
-RUN node ./node_modules/prisma/build/index.js db push --skip-generate
+RUN node ./node_modules/prisma/build/index.js db push
 
 ENV DATABASE_URL="file:/app/prisma/template-demo.db"
-RUN node ./node_modules/prisma/build/index.js db push --skip-generate
+RUN node ./node_modules/prisma/build/index.js db push
 RUN node ./node_modules/tsx/dist/cli.mjs prisma/seed.ts
 
 # Build Next.js with persistent cache
 RUN --mount=type=cache,target=/app/.next/cache \
     npm run build
+
+# The Prisma command line, which updates the database at startup, and what the
+# operator scripts connect with.
+RUN node scripts/copy-packages.cjs /app/tools/node_modules prisma @prisma/adapter-better-sqlite3
 
 # 5. Production Runner – minimal final image
 FROM base AS runner
@@ -78,9 +84,10 @@ COPY --from=builder --chown=nextjs:nodejs /app/prisma/schema.prisma ./prisma/sch
 COPY --from=builder --chown=nextjs:nodejs /app/prisma/template.db ./prisma/template.db
 COPY --from=builder --chown=nextjs:nodejs /app/prisma/template-demo.db ./prisma/template-demo.db
 
-# Copy Prisma CLI runtime files for startup schema sync
-COPY --from=builder --chown=nextjs:nodejs /app/node_modules/prisma ./node_modules/prisma
-COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@prisma ./node_modules/@prisma
+# For updating the database at startup
+COPY --from=builder --chown=nextjs:nodejs /app/tools/node_modules ./node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/prisma.config.cjs ./prisma.config.cjs
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/database.cjs ./scripts/database.cjs
 
 # Operator tooling. Plain CommonJS, so it runs with the node already in the
 # image: docker exec -it tamam-app node scripts/set-password.cjs <email>
@@ -96,6 +103,11 @@ RUN chmod +x ./docker-entrypoint.sh
 # then drops to nextjs via gosu
 
 EXPOSE 3000
+
+# Whether Tamam answers and can read its database, shown by `docker ps`.
+# The start period covers updating a large database after an upgrade.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=2m --retries=3 \
+    CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 3000}/api/health`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["node", "server.js"]

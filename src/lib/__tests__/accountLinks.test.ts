@@ -48,7 +48,7 @@ const emailOn = (enabled: boolean) =>
   );
 
 beforeAll(async () => {
-  execFileSync(process.execPath, [path.resolve("node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"], {
+  execFileSync(process.execPath, [path.resolve("node_modules/prisma/build/index.js"), "db", "push"], {
     env: process.env,
     stdio: "ignore",
   });

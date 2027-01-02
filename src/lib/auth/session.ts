@@ -39,7 +39,7 @@ function getSecret(): Buffer {
   }
 
   const dir = dataDir();
-  const file = path.join(dir, SECRET_FILE);
+  const file = path.join(/*turbopackIgnore: true*/ dir, SECRET_FILE);
 
   try {
     cachedSecret = Buffer.from(fs.readFileSync(file, "utf8").trim(), "utf8");

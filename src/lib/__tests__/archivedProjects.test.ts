@@ -57,7 +57,7 @@ beforeAll(async () => {
   process.env.TAMAM_DATA_DIR = dataDir;
   execFileSync(
     process.execPath,
-    [path.resolve("node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"],
+    [path.resolve("node_modules/prisma/build/index.js"), "db", "push"],
     { env: { ...process.env, DATABASE_URL: `file:${dbFile}` }, stdio: "ignore" }
   );
   for (const [id, name] of [["ada", "Ada Lead"], ["max", "Max Manager"], ["sam", "Sam Member"]]) {

@@ -21,8 +21,9 @@
  */
 const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
+const { sqliteAdapter } = require("./database.cjs");
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: sqliteAdapter() });
 const MIN_PASSWORD_LENGTH = 8;
 const DIGEST = "sha512";
 const ITERATIONS = 210000;

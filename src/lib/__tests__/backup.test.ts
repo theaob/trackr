@@ -54,7 +54,7 @@ beforeAll(async () => {
   fs.mkdirSync(env.data, { recursive: true });
   execFileSync(
     process.execPath,
-    [path.resolve("node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"],
+    [path.resolve("node_modules/prisma/build/index.js"), "db", "push"],
     { env: process.env, stdio: "ignore" }
   );
   for (const [id, admin] of [["ada", true], ["sam", false]] as const) {

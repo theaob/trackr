@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
+import { sqliteAdapter } from "./database.cjs";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: sqliteAdapter() });
 
 const ACTIONS = [
   "Implement",

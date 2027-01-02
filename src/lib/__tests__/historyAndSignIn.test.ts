@@ -63,7 +63,7 @@ async function statusHistory(issueId: string) {
 beforeAll(async () => {
   execFileSync(
     process.execPath,
-    [path.resolve("node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"],
+    [path.resolve("node_modules/prisma/build/index.js"), "db", "push"],
     { env: { ...process.env, DATABASE_URL: `file:${dbFile}` }, stdio: "ignore" }
   );
   const admin = await prisma.user.create({

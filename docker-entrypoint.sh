@@ -32,7 +32,7 @@ fi
 # being ignored.
 if [ -f ./node_modules/prisma/build/index.js ]; then
   echo "==> [Tamam] Synchronizing database schema..."
-  if ! gosu nextjs node ./node_modules/prisma/build/index.js db push --skip-generate --schema=./prisma/schema.prisma; then
+  if ! gosu nextjs node ./node_modules/prisma/build/index.js db push; then
     echo "==> [Tamam] ERROR: database schema synchronization failed. Refusing to start." >&2
     exit 1
   fi

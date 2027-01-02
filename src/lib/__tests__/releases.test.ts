@@ -60,7 +60,7 @@ const makeIssue = (title: string, status = "TODO", extra: object = {}) =>
 beforeAll(async () => {
   execFileSync(
     process.execPath,
-    [path.resolve("node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"],
+    [path.resolve("node_modules/prisma/build/index.js"), "db", "push"],
     { env: { ...process.env, DATABASE_URL: `file:${dbFile}` }, stdio: "ignore" }
   );
   for (const id of ["ada", "sam"]) ids[id] = (await prisma.user.create({ data: { name: id, email: `${id}@team.dev` } })).id;

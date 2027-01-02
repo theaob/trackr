@@ -39,7 +39,7 @@ async function ensureAvatarDir() {
 async function removeExistingAvatars(userId: string) {
   for (const ext of EXTENSIONS) {
     try {
-      await fs.unlink(path.join(avatarDir(), `${userId}${ext}`));
+      await fs.unlink(path.join(/*turbopackIgnore: true*/ avatarDir(), `${userId}${ext}`));
     } catch {
       // Not present with this extension.
     }
@@ -86,9 +86,9 @@ export async function GET(
     await ensureAvatarDir();
 
     for (const ext of EXTENSIONS) {
-      const filePath = path.join(avatarDir(), `${userId}${ext}`);
+      const filePath = path.join(/*turbopackIgnore: true*/ avatarDir(), `${userId}${ext}`);
       try {
-        const data = await fs.readFile(filePath);
+        const data = await fs.readFile(/*turbopackIgnore: true*/ filePath);
         return new NextResponse(data, {
           status: 200,
           headers: {
@@ -144,7 +144,7 @@ export async function POST(
     await removeExistingAvatars(userId);
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    await fs.writeFile(path.join(avatarDir(), `${userId}${ext}`), buffer);
+    await fs.writeFile(path.join(/*turbopackIgnore: true*/ avatarDir(), `${userId}${ext}`), buffer);
 
     const avatarUrl = `/api/v1/users/${userId}/avatar?t=${Date.now()}`;
     const updatedUser = await prisma.user.update({

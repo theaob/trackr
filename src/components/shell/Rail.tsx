@@ -170,7 +170,7 @@ export default function Rail({
                 onNavigate?.();
                 openSpotlight();
               }}
-              aria-label="Search or jump to"
+              aria-label={collapsed ? "Search or jump to" : undefined}
               aria-keyshortcuts="Meta+K Control+K"
               className={cn(
                 "mb-1.5 flex h-8 items-center gap-2 rounded-control border border-subtle bg-surface px-2 text-[13px] text-muted transition-colors hover:border-strong hover:text-ink-2",
@@ -181,7 +181,7 @@ export default function Rail({
               {!collapsed && (
                 <>
                   <span className="flex-1 truncate text-left">Search or jump to…</span>
-                  <kbd className="font-mono text-[11px] text-muted">{modKey === "⌘" ? "⌘K" : `${modKey} K`}</kbd>
+                  <kbd aria-hidden="true" className="font-mono text-[11px] text-muted">{modKey === "⌘" ? "⌘K" : `${modKey} K`}</kbd>
                 </>
               )}
             </button>

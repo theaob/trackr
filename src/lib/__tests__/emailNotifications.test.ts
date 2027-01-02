@@ -44,7 +44,7 @@ const tell = (who: string, kind: "assigned" | "comment", title: string) =>
 const later = (minutes = 2) => Date.now() + minutes * MINUTE;
 
 beforeAll(async () => {
-  execFileSync(process.execPath, [path.resolve("node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"], {
+  execFileSync(process.execPath, [path.resolve("node_modules/prisma/build/index.js"), "db", "push"], {
     env: process.env,
     stdio: "ignore",
   });

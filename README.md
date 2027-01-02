@@ -1,6 +1,6 @@
 # Tamam
 
-*Formerly Trackr.* Tamam is Turkish for "done". A modern, full-stack agile project management and issue tracking platform built with **Next.js 15**, **React 19**, **TypeScript**, **Tailwind CSS**, and **SQLite with Prisma ORM**.
+*Formerly Trackr.* Tamam is Turkish for "done". A modern, full-stack agile project management and issue tracking platform built with **Next.js 16**, **React 19**, **TypeScript**, **Tailwind CSS**, and **SQLite with Prisma ORM**.
 
 ---
 
@@ -331,7 +331,7 @@ npm start
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | `file:./dev.db` | Prisma SQLite connection string. |
+| `DATABASE_URL` | `file:./dev.db` | The SQLite file, as `file:` and a path. A relative path starts from the `prisma` folder. |
 | `AUTH_SECRET` | generated | Signs session cookies; 32+ characters. Generate with `openssl rand -hex 32`. When unset, a random secret is written to `<data dir>/.session-secret` on first use, so sessions survive restarts but not a new volume. |
 | `TAMAM_DATA_DIR` | `./data` | Where avatars, issue attachments, backups, and the generated session secret live. |
 | `TAMAM_ALLOW_PRIVATE_WEBHOOKS` | `0` | Set to `1` to let webhooks target loopback, link-local and private addresses. Off by default so a webhook cannot be pointed at internal services. The bundled `/api/mock-webhook-receiver` (development only; production builds answer 404) is on localhost, so trying it out needs this set. |
@@ -378,6 +378,15 @@ docker run -d -p 3000:3000 -v tamam_data:/app/data --name tamam <DOCKERHUB_USERN
 ```bash
 docker run -d -p 3000:3000 -v tamam_data:/app/data --name tamam ghcr.io/theaob/tamam:latest
 ```
+
+### Health check
+
+`docker ps` shows whether Tamam is `healthy`, meaning it answers and can read its
+database. It's checked every 30 seconds, and shows `unhealthy` after three
+failures in a row. Docker only reports this; it doesn't restart the container.
+
+The same check is at `/api/health`, for uptime monitors. It needs no sign-in, and
+answers 200 with `{"ok":true}`, or 503 when the database can't be read.
 
 ---
 
@@ -676,6 +685,16 @@ project are linked, and only its members see the links, even if the project is
 public. Pull requests from before you connected appear when something next happens
 to them.
 
+## ⬆️ Upgrading to 0.53.0
+
+Maintenance only: newer versions of what Tamam is built on, and a
+[health check](#health-check). Nothing looks or works differently, and with
+Docker there's nothing to run.
+
+**Without Docker**, install Node.js 24 first (22.12 is the oldest that works),
+then run `npm ci`. Scripts of your own that call `prisma db push` must drop
+`--skip-generate`, which Prisma no longer accepts.
+
 ## ⬆️ Upgrading to 0.52.0
 
 The database is updated on startup; there's nothing to run. Two things to know if
@@ -767,7 +786,7 @@ either way when automatic provisioning is on.
 
 ```bash
 npm run typecheck   # tsc --noEmit
-npm run lint        # next lint; any warning fails
+npm run lint        # eslint; any warning fails
 npm test            # vitest run
 npm run build       # production build
 npm run test:e2e    # accessibility checks against the build (needs `npx playwright install chromium` once)
@@ -808,7 +827,7 @@ Bump the version with `npm version patch --no-git-tag-version` so
 
 ## 🛠 Tech Stack
 
-- **Framework**: Next.js 15 (App Router) on React 19
+- **Framework**: Next.js 16 (App Router) on React 19
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS on design tokens (CSS variables in `src/app/globals.css`)
 - **Type**: IBM Plex Sans and Plex Mono, served from Tamam's own origin
@@ -816,7 +835,7 @@ Bump the version with `npm version patch --no-git-tag-version` so
 - **UI primitives**: `src/components/ui`, with behaviour from Radix UI
 - **Icons**: Lucide React
 - **Drag and Drop**: `@hello-pangea/dnd`
-- **Database & ORM**: SQLite (`dev.db`) with Prisma ORM
+- **Database & ORM**: SQLite (`dev.db`) with Prisma 7 and better-sqlite3
 - **Markdown**: `react-markdown` + `remark-gfm`
 - **Dates**: `date-fns`
 - **Tests**: Vitest and Testing Library; Playwright with axe-core for accessibility

@@ -324,7 +324,6 @@ function RuleDialog({
           <fieldset className="space-y-2">
             <legend className="text-xs font-medium text-ink-2">Then</legend>
             {rule.actions.map((action, i) => (
-              // eslint-disable-next-line react/no-array-index-key -- two label steps have nothing else to tell them apart
               <div key={i} className="flex items-center gap-2">
                 <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-2">
                   <Select
