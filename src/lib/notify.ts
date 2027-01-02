@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import { issueHref, projectKeyOfIssue } from "@/lib/issueUrls";
 import prisma from "@/lib/db";
 import { createNotifications, type NotificationKind } from "@/lib/emailNotifications";
+import { actingRule } from "@/lib/auth/actingUser";
 import { prettifyStatusName } from "@/lib/workflowDisplay";
 
 /**
@@ -132,7 +133,9 @@ export async function notifyUsers(
   content: NotificationContent,
   exclude: MaybeId[] = []
 ): Promise<string[]> {
-  const skip = new Set(exclude.filter((id): id is string => !!id));
+  // A rule acts as its owner, who didn't make the change: it's news to them, but not to whoever set it off.
+  const rule = actingRule();
+  const skip = new Set((rule ? [rule.causedById] : exclude).filter((id): id is string => !!id));
   const candidates = Array.from(
     new Set(recipients.filter((id): id is string => !!id && !skip.has(id)))
   );

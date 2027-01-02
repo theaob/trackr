@@ -3,6 +3,7 @@ import { ProjectPermission, ProjectRole, BuiltInRole } from "@/types";
 import { hasPermission, ROLE_PERMISSIONS } from "@/lib/permissions";
 import { getCurrentUser, SessionUser } from "@/lib/auth/session";
 import { ensureInstanceAdminExists } from "@/lib/auth/instanceAdmin";
+import { projectLimit, withinProjectLimit } from "@/lib/auth/actingUser";
 
 /**
  * Thrown when a caller is not signed in or lacks a permission. Action catch
@@ -21,6 +22,7 @@ export class AuthError extends Error {
 const NOT_SIGNED_IN = "You must be signed in to perform this action.";
 const ARCHIVED = "This project is archived, so nothing in it can change. A project administrator can restore it.";
 const NO_ACCESS = "You do not have access to this project.";
+const LIMITED_TOKEN = "This access token is limited to certain projects.";
 
 /**
  * Convert a thrown error into an action result message, preserving
@@ -46,6 +48,7 @@ export function canUserCreateProjects(user: SessionUser | null | undefined): boo
 
 export async function requireCanCreateProject(): Promise<SessionUser> {
   const user = await requireUser();
+  if (projectLimit()) throw new AuthError(LIMITED_TOKEN);
   if (!user.canCreateProjects) {
     throw new AuthError("You do not have permission to create projects.", 403);
   }
@@ -61,6 +64,7 @@ export async function getProjectRole(
   userId: string | null,
   projectId: string
 ): Promise<ProjectRole | null> {
+  if (!withinProjectLimit(projectId)) return null;
   const [project, member] = await Promise.all([
     prisma.project.findUnique({
       where: { id: projectId },
@@ -103,6 +107,7 @@ export async function checkProjectPermission(
   permission: ProjectPermission,
   options: { evenIfArchived?: boolean } = {}
 ): Promise<{ allowed: boolean; role: ProjectRole | null; archived?: boolean }> {
+  if (!withinProjectLimit(projectId)) return { allowed: false, role: null };
   const [project, member] = await Promise.all([
     prisma.project.findUnique({
       where: { id: projectId },
@@ -254,7 +259,7 @@ export async function isProjectTeamMember(
   userId: string | null | undefined,
   projectId: string
 ): Promise<boolean> {
-  if (!userId) return false;
+  if (!userId || !withinProjectLimit(projectId)) return false;
 
   const [membership, project] = await Promise.all([
     prisma.projectMember.findUnique({
@@ -277,6 +282,7 @@ export async function isProjectTeamMember(
  */
 export async function requireInstanceAdmin(): Promise<SessionUser> {
   const user = await requireUser();
+  if (projectLimit()) throw new AuthError(LIMITED_TOKEN);
   await ensureInstanceAdminExists();
 
   const row = await prisma.user.findUnique({
@@ -313,7 +319,7 @@ export async function teamProjectIds(userId: string | null | undefined): Promise
     prisma.projectMember.findMany({ where: { userId }, select: { projectId: true } }),
   ]);
 
-  return new Set([...led.map((p) => p.id), ...memberships.map((m) => m.projectId)]);
+  return new Set([...led.map((p) => p.id), ...memberships.map((m) => m.projectId)].filter(withinProjectLimit));
 }
 
 /**
@@ -340,7 +346,7 @@ export async function accessibleProjectIds(userId: string | null): Promise<strin
       ...memberships.map((m) => m.projectId),
       ...published.map((p) => p.id),
     ])
-  );
+  ).filter(withinProjectLimit);
 }
 
 /**

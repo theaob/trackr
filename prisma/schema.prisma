@@ -51,6 +51,7 @@ model User {
   savedViews          SavedView[]
   sentInvitations      Invitation[]
   passwordResets       PasswordReset[]
+  automationRules      AutomationRule[]
   createdAt           DateTime      @default(now())
 }
 
@@ -88,8 +89,80 @@ model Project {
   components   Component[]
   customRoles  CustomRole[]
   invitations           Invitation[]
+  issueTemplates        IssueTemplate[]
+  automationRules       AutomationRule[]
+  githubConnection      GithubConnection?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+}
+
+// The description new issues of a type start from.
+model IssueTemplate {
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type      String
+  body      String
+  updatedAt DateTime @updatedAt
+
+  @@id([projectId, type])
+}
+
+// "When this happens, do that" for a project. Runs with its owner's
+// permissions; see src/lib/automation.ts.
+model AutomationRule {
+  id           String    @id @default(cuid())
+  projectId    String
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name         String
+  enabled      Boolean   @default(true)
+  trigger      String
+  // The status, component or label the trigger waits for; null is any.
+  triggerValue String?
+  tql          String?
+  actions      String // JSON: RuleAction[]
+  // Whoever saved it last.
+  ownerId      String?
+  owner        User?     @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  runCount     Int       @default(0)
+  lastRunAt    DateTime?
+  // Why it last failed; cleared when it next works.
+  lastError    String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([projectId, trigger])
+}
+
+// Where GitHub sends a project's pull requests and commits: the id is in the
+// address, and the secret proves GitHub sent them.
+model GithubConnection {
+  id          String    @id @default(cuid())
+  projectId   String    @unique
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  secret      String
+  lastEventAt DateTime?
+  // The repository the last event came from, as owner/name.
+  lastRepo    String?
+  createdAt   DateTime  @default(now())
+}
+
+// A pull request or commit that mentions an issue's key.
+model DevLink {
+  id         String   @id @default(cuid())
+  issueId    String
+  issue      Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  kind       String // "PULL_REQUEST", "COMMIT"
+  url        String
+  repo       String
+  // A pull request's number or a commit's hash.
+  ref        String
+  title      String
+  state      String? // pull requests: "DRAFT", "OPEN", "MERGED", "CLOSED"
+  author     String?
+  happenedAt DateTime
+  createdAt  DateTime @default(now())
+
+  @@unique([issueId, url])
 }
 
 // A sub-team or subsystem within a project (e.g. "Backend API", "Mobile
@@ -389,6 +462,7 @@ model Issue {
   unfinishedInSprints SprintUnfinishedIssue[]
   dueReminders             DueReminder[]
   formerKeys               IssueFormerKey[]
+  devLinks                 DevLink[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -475,6 +549,8 @@ model ActivityLog {
   field     String?
   oldValue  String?
   newValue  String?
+  // The automation rule that made the change, by name.
+  via       String?
   createdAt DateTime @default(now())
 
   @@index([issueId])
@@ -552,6 +628,8 @@ model PersonalAccessToken {
   canWrite    Boolean   @default(false)
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // JSON list of the projects it reaches; null is every one its owner can see.
+  projectIds  String?
   expiresAt   DateTime?
   lastUsedAt  DateTime?
   revokedAt   DateTime?
@@ -592,10 +670,14 @@ model WebhookDelivery {
   requestPayload String   // Full JSON payload sent
   responseBody   String?  // Truncated response body received
   error          String?
+  attempts       Int      @default(1)
+  // When a failed delivery is tried again; null once it worked or was given up.
+  nextAttemptAt  DateTime?
   createdAt      DateTime @default(now())
 
   @@index([webhookId])
   @@index([createdAt])
+  @@index([nextAttemptAt])
 }
 
 model SsoConfig {

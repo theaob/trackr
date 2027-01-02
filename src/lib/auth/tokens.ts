@@ -26,11 +26,22 @@ export function generateRawToken(): string {
   return `${TOKEN_PREFIX}${crypto.randomBytes(24).toString("hex")}`;
 }
 
+/** The projects a token is limited to, from its record. Anything unreadable reaches none. */
+export function tokenProjectIds(stored: string | null): string[] | null {
+  if (stored === null) return null;
+  try {
+    const ids = JSON.parse(stored);
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export type TokenValidationResult =
   | {
       valid: true;
       user: SessionUser;
-      token: { id: string; name: string; canWrite: boolean; expiresAt: Date | null; lastUsedAt: Date | null };
+      token: { id: string; name: string; canWrite: boolean; projectIds: string[] | null; expiresAt: Date | null; lastUsedAt: Date | null };
     }
   | { valid: false; error: string };
 
@@ -54,6 +65,7 @@ export async function validatePersonalAccessToken(
         id: true,
         name: true,
         canWrite: true,
+        projectIds: true,
         expiresAt: true,
         lastUsedAt: true,
         revokedAt: true,
@@ -90,6 +102,7 @@ export async function validatePersonalAccessToken(
         id: tokenRecord.id,
         name: tokenRecord.name,
         canWrite: tokenRecord.canWrite,
+        projectIds: tokenProjectIds(tokenRecord.projectIds),
         expiresAt: tokenRecord.expiresAt,
         lastUsedAt: tokenRecord.lastUsedAt,
       },

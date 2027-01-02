@@ -20,6 +20,7 @@ import {
   requireProjectPermission,
   toActionError,
   canModerateProject,
+  isProjectTeamMember,
 } from "@/lib/auth/guards";
 import { closedVersionError } from "@/lib/versionRules";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -37,6 +38,8 @@ import {
 } from "@/lib/workflow";
 import { prepareTql } from "@/lib/tql/prepare";
 import { logFieldChanges } from "@/lib/fieldHistory";
+import { runRules } from "@/lib/automation";
+import { actingRule } from "@/lib/auth/actingUser";
 import { MAX_BULK_SELECTION } from "@/lib/bulkIssues";
 import { issueFieldError } from "@/lib/issueRules";
 import { isBlankFieldValue, missingRequiredField, numberValueOf } from "@/lib/customFieldValues";
@@ -74,6 +77,22 @@ const RECENT_HISTORY_INCLUDE = {
   comments: { include: { author: USER_SELECT }, orderBy: HISTORY_ORDER, take: HISTORY_PAGE_SIZE },
   activityLogs: { include: { user: USER_SELECT }, orderBy: HISTORY_ORDER, take: HISTORY_PAGE_SIZE },
   _count: { select: { comments: true, activityLogs: true } },
+} as const;
+
+/** Pull requests and commits shown on an issue: the latest. */
+const MAX_DEV_LINKS = 100;
+
+/** What an issue is returned with after creating or moving it, and after editing it. */
+const SUMMARY_INCLUDE = {
+  assignee: USER_SELECT,
+  reporter: USER_SELECT,
+  version: true,
+  parent: { select: { id: true, key: true, title: true, type: true } },
+} as const;
+const UPDATED_INCLUDE = {
+  ...SUMMARY_INCLUDE,
+  children: { include: { assignee: USER_SELECT } },
+  ...RECENT_HISTORY_INCLUDE,
 } as const;
 
 const LABELS_INCLUDE = {
@@ -293,16 +312,17 @@ export async function getIssueByKeyOrId(keyOrId: string) {
           include: { author: USER_SELECT },
           orderBy: { workDate: "desc" },
         },
+        devLinks: { orderBy: { happenedAt: "desc" }, take: MAX_DEV_LINKS },
         ...LABELS_INCLUDE,
       },
     });
 
     if (!issue) return null;
-    await requireProjectAccess(issue.projectId);
+    const { user: reader } = await requireProjectAccess(issue.projectId);
 
     // Linked issues can live in other projects: leave out the ones this reader
     // couldn't open, and color the rest by their own workflow.
-    const readable = new Set(await accessibleProjectIds((await getCurrentUser())?.id ?? null));
+    const readable = new Set(await accessibleProjectIds(reader?.id ?? null));
     const asSource = issue.linksAsSource.filter((l) => readable.has(l.target.projectId));
     const asTarget = issue.linksAsTarget.filter((l) => readable.has(l.source.projectId));
     const [targets, sources] = await Promise.all([
@@ -311,6 +331,8 @@ export async function getIssueByKeyOrId(keyOrId: string) {
     ]);
     return {
       ...issue,
+      // The repository may well be private, where the project is published for anyone to read.
+      devLinks: (await isProjectTeamMember(reader?.id, issue.projectId)) ? issue.devLinks : [],
       linksAsSource: asSource.map((l, i) => ({ ...l, target: targets[i] })),
       linksAsTarget: asTarget.map((l, i) => ({ ...l, source: sources[i] })),
     };
@@ -749,19 +771,7 @@ export async function createIssue(data: {
               .map(([customFieldId, value]) => ({ customFieldId, value: value.trim(), numberValue: numberValueOf(value) })),
           },
         },
-        include: {
-          assignee: USER_SELECT,
-          reporter: USER_SELECT,
-          version: true,
-          parent: {
-            select: {
-              id: true,
-              key: true,
-              title: true,
-              type: true,
-            },
-          },
-        },
+        include: SUMMARY_INCLUDE,
       })
     );
 
@@ -802,6 +812,10 @@ export async function createIssue(data: {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
       issueId: newIssue.id,
     });
+    if (!data.fromElsewhere && (await runRules({ projectId: data.projectId, issueId: newIssue.id, trigger: "CREATED" }))) {
+      const changed = await prisma.issue.findUnique({ where: { id: newIssue.id }, include: SUMMARY_INCLUDE });
+      if (changed) return { success: true as const, issue: changed };
+    }
     return { success: true as const, issue: newIssue };
   } catch (error) {
     return toActionError(error, "Failed to create issue");
@@ -934,6 +948,7 @@ async function recordAssignmentChanges(
       data: {
         issueId: before.id,
         userId: actorId,
+        via: actingRule()?.name,
         action: "PRIORITY_CHANGED",
         field: "priority",
         oldValue: before.priority,
@@ -947,6 +962,7 @@ async function recordAssignmentChanges(
       data: {
         issueId: before.id,
         userId: actorId,
+        via: actingRule()?.name,
         action: "ASSIGNMENT_CHANGED",
         field: "assignee",
         oldValue: before.assigneeId || "Unassigned",
@@ -1145,25 +1161,7 @@ export async function updateIssue(
         ...(data.versionId !== undefined && { versionId: data.versionId }),
         ...(data.parentId !== undefined && { parentId: data.parentId }),
       },
-      include: {
-        assignee: USER_SELECT,
-        reporter: USER_SELECT,
-        version: true,
-        parent: {
-          select: {
-            id: true,
-            key: true,
-            title: true,
-            type: true,
-          },
-        },
-        children: {
-          include: {
-            assignee: USER_SELECT,
-          },
-        },
-        ...RECENT_HISTORY_INCLUDE,
-      },
+      include: UPDATED_INCLUDE,
     });
 
     // Record activity logs for the changes that actually happened.
@@ -1173,6 +1171,7 @@ export async function updateIssue(
           data: {
             issueId: id,
             userId: actorId,
+            via: actingRule()?.name,
             action: "STATUS_CHANGED",
             field: "status",
             oldValue: existing.status,
@@ -1278,6 +1277,10 @@ export async function updateIssue(
       existing.projectId,
       { actor, changelog, issueId: updated.id }
     );
+    if (updated.status !== existing.status && (await runRules({ projectId, issueId: id, trigger: "STATUS", value: updated.status }))) {
+      const changed = await prisma.issue.findUnique({ where: { id }, include: UPDATED_INCLUDE });
+      if (changed) return { success: true as const, issue: changed };
+    }
     return { success: true as const, issue: updated };
   } catch (error) {
     return toActionError(error, "Failed to update issue");
@@ -1409,20 +1412,7 @@ export async function updateIssueStatusAndOrder(
       prisma.issue.update({
         where: { id: issueId },
         data: updatePayload,
-        include: {
-          project: true,
-          assignee: USER_SELECT,
-          reporter: USER_SELECT,
-          version: true,
-          parent: {
-            select: {
-              id: true,
-              key: true,
-              title: true,
-              type: true,
-            },
-          },
-        },
+        include: { project: true, ...SUMMARY_INCLUDE },
       }),
       ...siblingWrites.map(({ id, order }) =>
         prisma.issue.update({ where: { id }, data: { order } })
@@ -1492,6 +1482,10 @@ export async function updateIssueStatusAndOrder(
       existing.projectId,
       { actor, changelog, issueId: updated.id }
     );
+    if (statusChanged && (await runRules({ projectId, issueId, trigger: "STATUS", value: newStatus }))) {
+      const changed = await prisma.issue.findUnique({ where: { id: issueId }, include: { project: true, ...SUMMARY_INCLUDE } });
+      if (changed) return { success: true as const, issue: changed };
+    }
     return { success: true as const, issue: updated };
   } catch (error) {
     return toActionError(error, "Failed to update issue position");

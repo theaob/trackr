@@ -7,6 +7,7 @@ import type { CustomField, Issue, IssueType, PriorityLevel, Project, Sprint, Use
 import { createIssue } from "@/lib/actions/issues";
 import { getProjectVersions } from "@/lib/actions/versions";
 import { takesIssues } from "@/lib/versionRules";
+import { getIssueTemplates, type IssueTemplates } from "@/lib/actions/issueTemplates";
 import { getProjectCustomFields } from "@/lib/actions/customFields";
 import { missingRequiredField } from "@/lib/customFieldValues";
 import { getProjectWorkflow } from "@/lib/actions/workflows";
@@ -117,6 +118,9 @@ export default function QuickCreateIssue({
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
   const [statuses, setStatuses] = useState<WorkflowStatus[]>([]);
   const [versions, setVersions] = useState<Version[]>([]);
+  const [templates, setTemplates] = useState<IssueTemplates>({});
+  /** The template the description was last filled in with. */
+  const filledIn = useRef("");
 
   const projectSprints = useMemo(
     () => (isKanban ? [] : sprints.filter((s) => (!s.projectId || s.projectId === projectId) && s.status !== "COMPLETED")),
@@ -132,6 +136,8 @@ export default function QuickCreateIssue({
     setProjectId(project.id);
     setTitle(draft?.title ?? "");
     setDescription("");
+    filledIn.current = "";
+    setTemplates({});
     setShowDescription(false);
     setShowMore(!!draft);
     setType(draft?.type ?? "STORY");
@@ -158,11 +164,22 @@ export default function QuickCreateIssue({
       if ((fields as unknown as CustomField[]).some((f) => f.required)) setShowMore(true);
     });
     getProjectWorkflow(projectId).then(({ statuses }) => live && setStatuses(statuses as unknown as WorkflowStatus[]));
+    getIssueTemplates(projectId).then((found) => live && setTemplates(found));
     getProjectVersions(projectId).then((list) => live && Array.isArray(list) && setVersions(list as unknown as Version[]));
     return () => {
       live = false;
     };
   }, [open, projectId, activeSprintId, draft]);
+
+  // The type's template, unless something has been written already.
+  const template = templates[type] ?? "";
+  useEffect(() => {
+    if (!open) return;
+    const before = filledIn.current;
+    filledIn.current = template;
+    setDescription((now) => (now.trim() === "" || now === before ? template : now));
+    if (template) setShowDescription(true);
+  }, [open, template]);
 
   useEffect(() => {
     if (showDescription && focusDescription.current) {
@@ -234,8 +251,8 @@ export default function QuickCreateIssue({
     if (createAnother) {
       // Keep the properties, which the next issue usually shares.
       setTitle("");
-      setDescription("");
-      setShowDescription(false);
+      setDescription(template);
+      setShowDescription(!!template);
       titleRef.current?.focus();
     } else {
       onOpenChange(false);

@@ -2,7 +2,7 @@
 
 import prisma from "@/lib/db";
 import { CreateTokenResult, PersonalAccessToken } from "@/types";
-import { requireUser, toActionError } from "@/lib/auth/guards";
+import { accessibleProjectIds, requireUser, toActionError } from "@/lib/auth/guards";
 import {
   TOKEN_DISPLAY_PREFIX_LENGTH,
   generateRawToken,
@@ -39,6 +39,8 @@ export async function createPersonalAccessToken(params: {
   expirationDays: number | null;
   /** Read-only unless this is exactly true. */
   canWrite?: boolean;
+  /** The only projects it reaches. Left out, it reaches every one its owner can see. */
+  projectIds?: string[] | null;
 }): Promise<CreateTokenResult> {
   try {
     const user = await requireUser();
@@ -46,6 +48,13 @@ export async function createPersonalAccessToken(params: {
 
     if (!name || name.trim() === "") {
       return { success: false, error: "Token name is required" };
+    }
+
+    const projectIds = params.projectIds ? Array.from(new Set(params.projectIds)) : null;
+    if (projectIds) {
+      if (projectIds.length === 0) return { success: false, error: "Choose at least one project" };
+      const own = await accessibleProjectIds(user.id);
+      if (!projectIds.every((id) => own.includes(id))) return { success: false, error: "You don't have access to one of those projects" };
     }
 
     const userId = user.id;
@@ -66,6 +75,7 @@ export async function createPersonalAccessToken(params: {
         tokenPrefix,
         lastFour,
         canWrite: params.canWrite === true,
+        projectIds: projectIds && JSON.stringify(projectIds),
         userId,
         expiresAt,
       },

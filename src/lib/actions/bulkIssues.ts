@@ -6,6 +6,7 @@ import { addIssueComponent, removeIssueComponent } from "@/lib/actions/component
 import { setIssueCustomFieldValue } from "@/lib/actions/customFields";
 import { deleteIssue, updateIssue } from "@/lib/actions/issues";
 import { addIssueLabel, removeIssueLabel } from "@/lib/actions/labels";
+import { withoutRules } from "@/lib/automation";
 import { calendarDateKey } from "@/lib/calendarDate";
 import { MAX_BULK_BATCH, hasChanges, type BulkChanges, type BulkFields, type BulkResult, type BulkUndo } from "@/lib/bulkIssues";
 import { groupNotifications } from "@/lib/notify";
@@ -157,7 +158,9 @@ export async function undoBulkEdit(entries: BulkUndo[]): Promise<BulkResult | Fa
         const value = (field: string) => now.customFieldValues.find((v) => v.customFieldId === field)?.value ?? "";
         const fields = Object.entries(changes.fields ?? {}).filter(([f]) => current[f as keyof BulkFields] === from.fields[f as keyof BulkFields]);
         const customFields = Object.entries(changes.customFields ?? {}).filter(([f]) => value(f) === from.customFields[f]);
-        const error = await changeOne(now, { ...changes, fields: Object.fromEntries(fields), customFields: Object.fromEntries(customFields) });
+        const error = await withoutRules(() =>
+          changeOne(now, { ...changes, fields: Object.fromEntries(fields), customFields: Object.fromEntries(customFields) })
+        );
         if (error) result.failed.push({ id, key: now.key, error });
         else result.succeeded++;
       } catch (error) {

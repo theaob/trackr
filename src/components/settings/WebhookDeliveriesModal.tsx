@@ -2,11 +2,14 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Webhook, WebhookDelivery } from "@/types";
-import { getWebhookDeliveries, testWebhook } from "@/lib/actions/webhooks";
+import { getWebhookDeliveries, resendWebhookDelivery, testWebhook } from "@/lib/actions/webhooks";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
+import { useToast } from "@/components/ui/Toast";
+import { MAX_ATTEMPTS } from "@/lib/webhookRetry";
 import {
   History,
+  RotateCw,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -33,6 +36,9 @@ export default function WebhookDeliveriesModal({
   const [isLoading, setIsLoading] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [expandedDeliveryId, setExpandedDeliveryId] = useState<string | null>(null);
+
+  const [resendingId, setResendingId] = useState<string | null>(null);
+  const { toast } = useToast();
 
   const webhookId = webhook?.id;
   // Ignores a slow response for a webhook the modal has since moved away from.
@@ -71,6 +77,16 @@ export default function WebhookDeliveriesModal({
     } finally {
       setIsTesting(false);
     }
+  };
+
+  const handleResend = async (deliveryId: string) => {
+    setResendingId(deliveryId);
+    const res = await resendWebhookDelivery(deliveryId);
+    setResendingId(null);
+    if (!res.success) toast({ title: res.error, tone: "danger" });
+    else if (res.delivered) toast({ title: "Sent again", tone: "success" });
+    else toast({ title: "It was sent again, and failed again.", tone: "danger" });
+    await loadDeliveries();
   };
 
   if (!isOpen || !webhook) return null;
@@ -157,6 +173,12 @@ export default function WebhookDeliveriesModal({
                           {delivery.event}
                         </span>
 
+                        {delivery.nextAttemptAt && (
+                          <span className="text-[11px] text-ink-2">
+                            Tries again {formatDistanceToNow(new Date(delivery.nextAttemptAt), { addSuffix: true })}
+                          </span>
+                        )}
+
                         <span className="text-muted text-[11px] hidden sm:inline">
                           Duration: <strong className="text-ink">{delivery.durationMs}ms</strong>
                         </span>
@@ -208,8 +230,15 @@ export default function WebhookDeliveriesModal({
                           </div>
                         </div>
 
-                        <div className="text-[10px] text-muted text-right">
-                          Timestamp: {format(new Date(delivery.createdAt), "yyyy-MM-dd HH:mm:ss.SSS")}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                          <span>
+                            {delivery.attempts > 1 || delivery.nextAttemptAt ? `Attempt ${delivery.attempts} of ${MAX_ATTEMPTS}. ` : ""}
+                            First sent {format(new Date(delivery.createdAt), "yyyy-MM-dd HH:mm:ss.SSS")}
+                          </span>
+                          <Button size="sm" onClick={() => handleResend(delivery.id)} loading={resendingId === delivery.id}>
+                            {resendingId !== delivery.id && <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />}
+                            Send again
+                          </Button>
                         </div>
                       </div>
                     )}

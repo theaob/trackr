@@ -10,6 +10,7 @@ import {
   requireProjectPermission,
   toActionError,
 } from "@/lib/auth/guards";
+import { runRules } from "@/lib/automation";
 import { DISPLAY_USER_SELECT } from "@/lib/auth/publicUser";
 import { isValidComponentName, normalizeComponentName } from "@/lib/components";
 
@@ -167,6 +168,7 @@ export async function addIssueComponent(issueId: string, componentId: string) {
       },
     });
 
+    await runRules({ projectId, issueId, trigger: "COMPONENT", value: componentId });
     await revalidateProject(projectId);
     return { success: true as const, issueComponent: { ...issueComponent, component } };
   } catch (error) {

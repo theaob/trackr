@@ -12,7 +12,7 @@ import {
 } from "@/lib/auth/guards";
 import { getCurrentUser } from "@/lib/auth/session";
 import { checkWebhookUrl } from "@/lib/webhookUrl";
-import { deliverWebhook } from "@/lib/webhookEvents";
+import { deliverWebhook, resendDelivery } from "@/lib/webhookEvents";
 import { customFieldsIn } from "@/lib/tql/prepare";
 import { checkTql } from "@/lib/tql/unsupported";
 
@@ -211,6 +211,19 @@ export async function getWebhookDeliveries(webhookId: string): Promise<WebhookDe
   } catch (error) {
     console.error("Failed to fetch webhook deliveries:", error);
     return [];
+  }
+}
+
+/** Send a past delivery again, with the payload it had then. */
+export async function resendWebhookDelivery(deliveryId: string) {
+  try {
+    const delivery = await prisma.webhookDelivery.findUnique({ where: { id: deliveryId }, select: { webhookId: true } });
+    if (!delivery) throw new AuthError("Delivery not found.", 404);
+    await requireWebhookAdminById(delivery.webhookId);
+    const result = await resendDelivery(deliveryId);
+    return { success: true as const, delivered: result.success };
+  } catch (error) {
+    return toActionError(error, "Failed to resend the delivery");
   }
 }
 

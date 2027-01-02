@@ -235,7 +235,7 @@ export function registerIssueWrites(server: McpServer, user: SessionUser) {
       inputSchema: {
         project: projectKey,
         title,
-        description: z.string().max(100_000).optional().describe("Markdown"),
+        description: z.string().max(100_000).optional().describe("Markdown. Follow the project's template for the type, if get_project shows one"),
         type: z.enum(TYPES).optional().describe("Default TASK"),
         priority: z.enum(PRIORITIES).optional().describe("Default MEDIUM"),
         status: z.string().min(1).optional().describe("Default: the backlog, or the first active status in a sprint"),

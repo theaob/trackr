@@ -21,7 +21,7 @@ export interface LabelUsage {
 
 const issues = (n: number) => `${n} ${n === 1 ? "issue" : "issues"}`;
 /** Queries name labels as text, so nothing can follow a label that changes. */
-const QUERIES_NOTE = "Saved views and webhook filters that mention it have to be changed by hand.";
+const QUERIES_NOTE = "Saved views, webhook filters and automation rules that mention it have to be changed by hand.";
 
 /** Every label the project has ever used, and what can be done about the ones it shouldn't have. */
 export default function LabelsSettings({

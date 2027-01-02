@@ -54,6 +54,20 @@ export interface Comment {
   updatedAt: string | Date;
 }
 
+/** A pull request or commit on GitHub that mentions an issue. */
+export interface DevLink {
+  id: string;
+  kind: string; // "PULL_REQUEST", "COMMIT"
+  url: string;
+  repo: string;
+  /** A pull request's number or a commit's hash. */
+  ref: string;
+  title: string;
+  state: string | null; // "DRAFT", "OPEN", "MERGED", "CLOSED"
+  author: string | null;
+  happenedAt: string | Date;
+}
+
 export interface ActivityLog {
   id: string;
   issueId: string;
@@ -63,6 +77,8 @@ export interface ActivityLog {
   field: string | null;
   oldValue: string | null;
   newValue: string | null;
+  /** The automation rule that made the change, by name. */
+  via?: string | null;
   createdAt: string | Date;
 }
 
@@ -137,6 +153,7 @@ export interface Issue {
   customFieldValues?: CustomFieldValue[];
   linksAsSource?: IssueLink[];
   linksAsTarget?: IssueLink[];
+  devLinks?: DevLink[];
   labels?: IssueLabel[];
   watchers?: Watcher[];
   attachments?: Attachment[];
@@ -351,6 +368,8 @@ export interface PersonalAccessToken {
   tokenPrefix: string;
   lastFour: string;
   canWrite: boolean;
+  /** JSON list of the projects it's limited to; null without a limit. */
+  projectIds: string | null;
   userId: string;
   expiresAt: string | Date | null;
   lastUsedAt: string | Date | null;
@@ -425,6 +444,8 @@ export interface WebhookPayload<T = any> {
   projectId: string | null;
   actor?: WebhookActor | null;
   changelog?: WebhookChangelogItem[] | null;
+  /** The automation rule that made the change, by name; `actor` is then whoever owns the rule. */
+  automation?: string;
   data: T;
 }
 
@@ -455,6 +476,9 @@ export interface WebhookDelivery {
   requestPayload: string;
   responseBody: string | null;
   error: string | null;
+  attempts: number;
+  /** When a failed delivery is tried again. */
+  nextAttemptAt: string | Date | null;
   createdAt: string | Date;
 }
 

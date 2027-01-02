@@ -10,6 +10,8 @@ import {
   requireProjectPermission,
   toActionError,
 } from "@/lib/auth/guards";
+import { runRules } from "@/lib/automation";
+import { actingRule } from "@/lib/auth/actingUser";
 import { isValidLabelName, normalizeLabelName } from "@/lib/labels";
 
 async function revalidateProject(projectId: string) {
@@ -66,12 +68,14 @@ export async function addIssueLabel(issueId: string, rawName: string) {
       data: {
         issueId,
         userId: user.id,
+        via: actingRule()?.name,
         action: "LABEL_ADDED",
         field: "labels",
         newValue: name,
       },
     });
 
+    await runRules({ projectId, issueId, trigger: "LABEL", value: name });
     await revalidateProject(projectId);
     return { success: true as const, issueLabel: { ...issueLabel, label }, issueKey: issue?.key };
   } catch (error) {

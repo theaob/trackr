@@ -10,9 +10,12 @@ import {
   revokePersonalAccessToken,
   deletePersonalAccessToken,
 } from "@/lib/actions/tokens";
+import { getProjects } from "@/lib/actions/projects";
+import { tokenProjectNames } from "@/lib/tokenProjects";
 import { KeyRound, Plus, Trash2, Ban, Check, Copy, AlertTriangle, Loader2 } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { Button, IconButton } from "@/components/ui/Button";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { Field, Input } from "@/components/ui/Field";
 import { Select } from "@/components/ui/Select";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -55,6 +58,9 @@ export default function PersonalAccessTokensModal({
   const [tokenName, setTokenName] = useState("");
   const [expirationDays, setExpirationDays] = useState<number>(90);
   const [canWrite, setCanWrite] = useState(false);
+  const [limited, setLimited] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [projects, setProjects] = useState<{ id: string; key: string; name: string }[]>([]);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -68,8 +74,9 @@ export default function PersonalAccessTokensModal({
     if (!userId) return;
     setIsLoading(true);
     try {
-      const list = await getUserTokens(userId);
+      const [list, seen] = await Promise.all([getUserTokens(userId), getProjects()]);
       setTokens(list);
+      setProjects(seen.map(({ id, key, name }) => ({ id, key, name })));
     } catch (err) {
       console.error(err);
     } finally {
@@ -93,6 +100,11 @@ export default function PersonalAccessTokensModal({
       return;
     }
 
+    if (limited && chosen.length === 0) {
+      setCreateError("Choose at least one project");
+      return;
+    }
+
     setIsCreating(true);
     setCreateError(null);
 
@@ -102,6 +114,7 @@ export default function PersonalAccessTokensModal({
         name: tokenName.trim(),
         expirationDays: expirationDays === 0 ? null : expirationDays,
         canWrite,
+        projectIds: limited ? chosen : null,
       });
 
       if (res.success && res.token && res.tokenData) {
@@ -112,6 +125,8 @@ export default function PersonalAccessTokensModal({
         setTokenName("");
         setExpirationDays(90);
         setCanWrite(false);
+        setLimited(false);
+        setChosen([]);
       } else {
         setCreateError(res.error || "Failed to generate token");
       }
@@ -267,6 +282,9 @@ export default function PersonalAccessTokensModal({
                           <td className="px-3 py-2">
                             <span className="font-medium">{token.name}</span>
                             <span className="block text-[11px] text-muted">{token.canWrite ? "Read and write" : "Read only"} · Created {format(new Date(token.createdAt), "MMM d, yyyy")}</span>
+                            {token.projectIds !== null && (
+                              <span className="block text-[11px] text-muted">Only {tokenProjectNames(token.projectIds, projects)}</span>
+                            )}
                           </td>
                           <td className="px-3 py-2 font-mono text-[11px] text-ink-2">
                             {token.tokenPrefix}••••••••{token.lastFour}
@@ -320,6 +338,30 @@ export default function PersonalAccessTokensModal({
             <Field label="Access" hint="Read and write lets Claude create, assign and edit issues and comment in your name.">
               <Select value={canWrite ? "write" : "read"} onChange={(v) => setCanWrite(v === "write")} options={ACCESS_OPTIONS} />
             </Field>
+            <Field label="Projects" hint={limited ? undefined : "It can also be limited to certain projects, for a tool that only needs those."}>
+              <Select
+                value={limited ? "some" : "all"}
+                onChange={(v) => setLimited(v === "some")}
+                options={[
+                  { value: "all", label: "Every project I can see" },
+                  { value: "some", label: "Only the ones I choose" },
+                ]}
+              />
+            </Field>
+            {limited && (
+              <fieldset className="max-h-40 space-y-1.5 overflow-y-auto rounded-control border border-subtle p-3">
+                <legend className="sr-only">Projects the token can reach</legend>
+                {projects.map((p) => (
+                  <Checkbox
+                    key={p.id}
+                    className="flex"
+                    label={`${p.name} (${p.key})`}
+                    checked={chosen.includes(p.id)}
+                    onChange={(e) => setChosen((now) => (e.target.checked ? [...now, p.id] : now.filter((id) => id !== p.id)))}
+                  />
+                ))}
+              </fieldset>
+            )}
             <Field label="Expires after">
               <Select
                 value={String(expirationDays)}
@@ -352,7 +394,13 @@ export default function PersonalAccessTokensModal({
               </div>
             </Field>
             <p className="text-xs text-ink-2">
-              Access: <span className="font-medium text-ink">{newlyCreatedData?.canWrite ? "read and write" : "read only"}</span>. Expires:{" "}
+              Access: <span className="font-medium text-ink">{newlyCreatedData?.canWrite ? "read and write" : "read only"}</span>
+              {newlyCreatedData && newlyCreatedData.projectIds !== null && (
+                <>
+                  , in <span className="font-medium text-ink">{tokenProjectNames(newlyCreatedData.projectIds, projects)}</span> only
+                </>
+              )}
+              . Expires:{" "}
               <span className="font-medium text-ink">
                 {newlyCreatedData?.expiresAt ? format(new Date(newlyCreatedData.expiresAt), "MMMM d, yyyy") : "never"}
               </span>

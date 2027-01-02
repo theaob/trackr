@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { actingRule } from "@/lib/auth/actingUser";
 import prisma from "@/lib/db";
 import { calendarDateKey } from "@/lib/calendarDate";
 
@@ -85,6 +86,7 @@ export async function logFieldChanges(changes: FieldChange[], userId: string, cl
     data: found.map((c) => ({
       issueId: c.issueId,
       userId,
+      via: actingRule()?.name,
       ...ACTIONS[c.field],
       oldValue: shown(c.field, c.from),
       newValue: shown(c.field, c.to),

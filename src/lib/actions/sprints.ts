@@ -18,6 +18,7 @@ import {
   getPrimaryBacklogStatusName,
 } from "@/lib/workflow";
 import { planColumnOrder } from "@/lib/boardOrder";
+import { runRules } from "@/lib/automation";
 import { notifyStatusChange } from "@/lib/notify";
 import { logFieldChanges } from "@/lib/fieldHistory";
 
@@ -425,6 +426,7 @@ export async function moveIssueToSprint(
         issue.projectId
       );
     }
+    if (statusChanged) await runRules({ projectId: issue.projectId, issueId, trigger: "STATUS", value: newStatus });
 
     return { success: true as const };
   } catch (error) {

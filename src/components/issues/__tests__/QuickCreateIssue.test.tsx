@@ -9,9 +9,11 @@ import type { CustomField, Project, Sprint, User } from "@/types";
 
 const createIssue = vi.fn();
 let customFields: Partial<CustomField>[] = [];
+let templates: Record<string, string> = {};
 let versions: { id: string; name: string; status: string }[] = [];
 vi.mock("@/lib/actions/issues", () => ({ createIssue: (...args: unknown[]) => createIssue(...args) }));
 vi.mock("@/lib/actions/versions", () => ({ getProjectVersions: vi.fn(async () => versions) }));
+vi.mock("@/lib/actions/issueTemplates", () => ({ getIssueTemplates: vi.fn(async () => templates) }));
 vi.mock("@/lib/actions/customFields", () => ({
   getProjectCustomFields: vi.fn(async () => customFields),
   batchSetIssueCustomFieldValues: vi.fn(),
@@ -54,6 +56,7 @@ beforeEach(() => {
   }));
   customFields = [];
   versions = [];
+  templates = {};
 });
 
 describe("quick create", () => {
@@ -68,6 +71,26 @@ describe("quick create", () => {
     expect(within(chips).getByRole("combobox", { name: "Assignee" }).textContent).toContain("Unassigned");
     // The active sprint is the default.
     await waitFor(() => expect(within(chips).getByRole("combobox", { name: "Sprint" }).textContent).toContain("Sprint 4"));
+  });
+
+  it("starts from the type's template, without writing over what someone typed", async () => {
+    templates = { STORY: "As a user", BUG: "Steps to reproduce" };
+    const user = userEvent.setup();
+    const { dialog } = setup();
+    const description = () => dialog.querySelector("textarea") as HTMLTextAreaElement | null;
+    const pick = async (type: string) => {
+      await user.click(within(dialog).getByRole("combobox", { name: "Type" }));
+      await user.click(screen.getByRole("option", { name: type }));
+    };
+    await waitFor(() => expect(description()?.value).toBe("As a user"));
+    await pick("Bug");
+    expect(description()?.value).toBe("Steps to reproduce");
+    await pick("Task");
+    expect(description()?.value).toBe("");
+    await pick("Bug");
+    await user.type(description()!, "!");
+    await pick("Story");
+    expect(description()?.value).toBe("Steps to reproduce!");
   });
 
   it("has no sprint chip in a Kanban project", () => {

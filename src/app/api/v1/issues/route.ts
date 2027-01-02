@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { runAsUser } from "@/lib/auth/actingUser";
 import { authenticateBearer } from "@/lib/auth/bearer";
 import { accessibleProjectIds, listedProjectIds, teamProjectIds } from "@/lib/auth/guards";
 import prisma from "@/lib/db";
+import type { SessionUser } from "@/lib/auth/publicUser";
 import { prepareTql } from "@/lib/tql/prepare";
 
 export const dynamic = "force-dynamic";
@@ -14,16 +16,19 @@ export async function GET(request: NextRequest) {
   if (!auth.valid) {
     return NextResponse.json({ error: auth.error }, { status: auth.status, headers: auth.headers });
   }
+  return runAsUser(auth.user, () => listIssues(request, auth.user), { projectIds: auth.token.projectIds });
+}
 
+async function listIssues(request: NextRequest, user: SessionUser) {
   // A token carries its owner's access and no more: the query is confined to
   // the projects that user belongs to, plus those published to everyone.
-  const allowedProjectIds = await accessibleProjectIds(auth.user.id);
+  const allowedProjectIds = await accessibleProjectIds(user.id);
   if (allowedProjectIds.length === 0) {
     return NextResponse.json({
       authenticatedUser: {
-        id: auth.user.id,
-        name: auth.user.name,
-        email: auth.user.email,
+        id: user.id,
+        name: user.name,
+        email: user.email,
       },
       count: 0,
       issues: [],
@@ -39,15 +44,15 @@ export async function GET(request: NextRequest) {
     : DEFAULT_LIMIT;
 
   // Archived projects are only searched when the request names them.
-  const listedIds = await listedProjectIds(auth.user.id, tqlParam ?? undefined);
+  const listedIds = await listedProjectIds(user.id, tqlParam ?? undefined);
   let where: any = { projectId: { in: listedIds } };
   let orderBy: any = { createdAt: "desc" };
 
   if (tqlParam && tqlParam.trim()) {
     const compiled = await prepareTql(tqlParam, {
       projectIds: listedIds,
-      userId: auth.user.id,
-      emailMatchProjectIds: Array.from(await teamProjectIds(auth.user.id)),
+      userId: user.id,
+      emailMatchProjectIds: Array.from(await teamProjectIds(user.id)),
     });
     if (!compiled.ok) {
       return NextResponse.json({ error: `TQL error: ${compiled.error}` }, { status: 400 });
@@ -105,7 +110,7 @@ export async function GET(request: NextRequest) {
   // Their team's email addresses are not public, so an assignee's email is
   // included only for projects the token owner is actually on -- the same rule
   // the web UI applies.
-  const teamIds = await teamProjectIds(auth.user.id);
+  const teamIds = await teamProjectIds(user.id);
   const visibleIssues = issues.map(({ assignee, ...issue }) => ({
     ...issue,
     assignee:
@@ -116,9 +121,9 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     authenticatedUser: {
-      id: auth.user.id,
-      name: auth.user.name,
-      email: auth.user.email,
+      id: user.id,
+      name: user.name,
+      email: user.email,
     },
     count: visibleIssues.length,
     issues: visibleIssues,

@@ -88,7 +88,7 @@ export default function IssueActivity({ data }: { data: IssueData }) {
       <li key={`h-${entry.id}`} className="flex items-start gap-3 py-1.5 pl-1.5 text-[13px] text-ink-2">
         <span aria-hidden="true" className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-strong" />
         <p className="min-w-0 flex-1">
-          <span className="font-medium text-ink">{log.user?.name ?? "Someone"}</span> {verb}
+          <span className="font-medium text-ink">{log.via ? `Automation (${log.via})` : (log.user?.name ?? "Someone")}</span> {verb}
           {from ? (
             <>
               {" "}

@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
 
   const server = buildMcpServer(auth.user, {
     canWrite: auth.token.canWrite,
+    limited: auth.token.projectIds !== null,
     tokenId: auth.token.id,
     origin: publicOrigin(request),
   });
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest) {
   });
   await server.connect(transport);
   try {
-    return await runAsUser(auth.user, () => transport.handleRequest(request));
+    return await runAsUser(auth.user, () => transport.handleRequest(request), { projectIds: auth.token.projectIds });
   } finally {
     await server.close();
   }

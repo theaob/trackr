@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import prisma from "@/lib/db";
+import { tokenProjectIds } from "@/lib/auth/tokens";
 import { PUBLIC_USER_SELECT, type SessionUser } from "@/lib/auth/publicUser";
 
 /**
@@ -43,16 +44,16 @@ export function createUploadLink(link: Omit<UploadLink, "expiresAt">): string {
  * been used, or its owner lost access. `giveBack` makes it good for another
  * try when the upload didn't work.
  */
-export async function takeUploadLink(id: string): Promise<{ link: UploadLink; user: SessionUser; giveBack: () => void } | null> {
+export async function takeUploadLink(id: string): Promise<{ link: UploadLink; user: SessionUser; projectIds: string[] | null; giveBack: () => void } | null> {
   const link = links.get(id);
   links.delete(id);
   if (!link || link.expiresAt <= Date.now()) return null;
 
   const token = await prisma.personalAccessToken.findUnique({
     where: { id: link.tokenId },
-    select: { canWrite: true, revokedAt: true, expiresAt: true, user: { select: { ...PUBLIC_USER_SELECT, deactivatedAt: true } } },
+    select: { canWrite: true, projectIds: true, revokedAt: true, expiresAt: true, user: { select: { ...PUBLIC_USER_SELECT, deactivatedAt: true } } },
   });
   if (!token || !token.canWrite || token.revokedAt || (token.expiresAt && token.expiresAt < new Date())) return null;
   const { deactivatedAt, ...user } = token.user;
-  return deactivatedAt ? null : { link, user, giveBack: () => links.set(id, link) };
+  return deactivatedAt ? null : { link, user, projectIds: tokenProjectIds(token.projectIds), giveBack: () => links.set(id, link) };
 }

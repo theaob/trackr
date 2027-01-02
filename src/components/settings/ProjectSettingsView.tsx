@@ -38,6 +38,12 @@ import ProjectAccessTab from "./ProjectAccessTab";
 import WorkflowSettingsTab from "./WorkflowSettingsTab";
 import UserAvatar from "@/components/common/UserAvatar";
 import SaveBar from "./SaveBar";
+import AutomationSettings from "./AutomationSettings";
+import GithubSettings from "./GithubSettings";
+import TemplatesSettings from "./TemplatesSettings";
+import type { AutomationRuleData } from "@/lib/automationRules";
+import type { GithubConnectionInfo } from "@/lib/actions/github";
+import type { IssueTemplates } from "@/lib/actions/issueTemplates";
 import LabelsSettings, { type LabelUsage } from "./LabelsSettings";
 import { Select } from "@/components/ui/Select";
 import { ArchiveProject, DeleteProject } from "@/components/projects/ProjectArchive";
@@ -63,11 +69,14 @@ interface ProjectSettingsViewProps {
   initialWorkflowTransitions?: WorkflowTransition[];
   initialComponents?: Component[];
   initialLabels?: LabelUsage[];
+  initialTemplates?: IssueTemplates;
+  initialRules?: AutomationRuleData[];
+  initialGithub?: GithubConnectionInfo | null;
   /** The section to open, from ?section= in the address. */
   initialSection?: string;
 }
 
-export type SettingsSection = "general" | "components" | "labels" | "fields" | "members" | "roles" | "visibility" | "workflow" | "webhooks";
+export type SettingsSection = "general" | "components" | "labels" | "fields" | "templates" | "members" | "roles" | "visibility" | "workflow" | "automation" | "webhooks" | "github";
 
 const SECTION_GROUPS: { label: string; sections: { id: SettingsSection; label: string }[] }[] = [
   {
@@ -77,6 +86,7 @@ const SECTION_GROUPS: { label: string; sections: { id: SettingsSection; label: s
       { id: "components", label: "Components" },
       { id: "labels", label: "Labels" },
       { id: "fields", label: "Custom fields" },
+      { id: "templates", label: "Issue templates" },
     ],
   },
   {
@@ -87,8 +97,8 @@ const SECTION_GROUPS: { label: string; sections: { id: SettingsSection; label: s
       { id: "visibility", label: "Visibility" },
     ],
   },
-  { label: "Process", sections: [{ id: "workflow", label: "Workflow" }] },
-  { label: "Integrations", sections: [{ id: "webhooks", label: "Webhooks" }] },
+  { label: "Process", sections: [{ id: "workflow", label: "Workflow" }, { id: "automation", label: "Automation" }] },
+  { label: "Integrations", sections: [{ id: "webhooks", label: "Webhooks" }, { id: "github", label: "GitHub" }] },
 ];
 const SECTION_IDS = SECTION_GROUPS.flatMap((g) => g.sections.map((x) => x.id));
 
@@ -106,6 +116,9 @@ export default function ProjectSettingsView({
   initialWorkflowTransitions = [],
   initialComponents = [],
   initialLabels = [],
+  initialTemplates = {},
+  initialRules = [],
+  initialGithub = null,
   initialSection,
 }: ProjectSettingsViewProps) {
   const [section, setSectionState] = useState<SettingsSection>(
@@ -157,6 +170,9 @@ export default function ProjectSettingsView({
   // Components State
   const [components, setComponents] = useState<Component[]>(initialComponents);
   const [labels, setLabels] = useState<LabelUsage[]>(initialLabels);
+  const [templates, setTemplates] = useState(initialTemplates);
+  const [rules, setRules] = useState(initialRules);
+  const [github, setGithub] = useState(initialGithub);
   const [isCreateComponentOpen, setIsCreateComponentOpen] = useState(false);
   const [deletingComponentId, setDeletingComponentId] = useState<string | null>(null);
 
@@ -315,6 +331,7 @@ export default function ProjectSettingsView({
     members: members.length,
     workflow: initialWorkflowStatuses.length,
     webhooks: webhooks.length,
+    automation: rules.length,
   };
 
   return (
@@ -736,6 +753,27 @@ export default function ProjectSettingsView({
 
       {section === "labels" && (
         <LabelsSettings projectKey={project.key} labels={labels} onChange={setLabels} canManage={permissions.canManageProject} />
+      )}
+
+      {section === "templates" && (
+        <TemplatesSettings projectId={project.id} templates={templates} onChange={setTemplates} users={members.map((m) => m.user)} canManage={permissions.canManageProject} />
+      )}
+
+      {section === "automation" && (
+        <AutomationSettings
+          project={project}
+          rules={rules}
+          onChange={setRules}
+          statuses={initialWorkflowStatuses}
+          components={components}
+          people={members.map((m) => m.user)}
+          labels={labels.map((l) => l.name)}
+          canManage={permissions.canManageProject}
+        />
+      )}
+
+      {section === "github" && (
+        <GithubSettings projectId={project.id} projectKey={project.key} connection={github} onChange={setGithub} canManage={permissions.canManageProject} />
       )}
 
       {/* Tab 3: Webhooks */}

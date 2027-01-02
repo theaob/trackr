@@ -3,6 +3,9 @@ import { notFound } from "next/navigation";
 import { getProjectByKey, getAllUsers } from "@/lib/actions/projects";
 import { getProjectCustomFields } from "@/lib/actions/customFields";
 import { getProjectComponents } from "@/lib/actions/components";
+import { getAutomationRules } from "@/lib/actions/automation";
+import { getGithubConnection } from "@/lib/actions/github";
+import { getIssueTemplates } from "@/lib/actions/issueTemplates";
 import { getLabelUsage } from "@/lib/actions/labels";
 import { getProjectWebhooks } from "@/lib/actions/webhooks";
 import { getProjectMembers, getProjectCustomRoles } from "@/lib/actions/access";
@@ -25,7 +28,7 @@ export default async function SettingsPage({ params, searchParams }: PageProps) 
   const project = await getProjectByKey(projectKey);
   if (!project) notFound();
 
-  const [users, customFields, components, labels, webhooks, members, workflow, customRoles] = await Promise.all([
+  const [users, customFields, components, labels, webhooks, members, workflow, customRoles, templates, rules, github] = await Promise.all([
     // The full directory here, because this is where members are invited.
     getAllUsers(),
     getProjectCustomFields(project.id),
@@ -36,6 +39,10 @@ export default async function SettingsPage({ params, searchParams }: PageProps) 
     getProjectMembers(project.id),
     getProjectWorkflow(project.id),
     getProjectCustomRoles(project.id),
+    getIssueTemplates(project.id),
+    // Nothing for non-administrators, like the webhooks.
+    getAutomationRules(project.id),
+    getGithubConnection(project.id),
   ]);
 
   return (
@@ -50,6 +57,9 @@ export default async function SettingsPage({ params, searchParams }: PageProps) 
       initialCustomRoles={customRoles as any}
       initialWorkflowStatuses={workflow.statuses as any}
       initialWorkflowTransitions={workflow.transitions as any}
+      initialTemplates={templates}
+      initialRules={rules}
+      initialGithub={github}
       initialSection={section}
     />
   );

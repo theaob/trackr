@@ -10,6 +10,7 @@ import { IssueTypeIcon } from "@/components/common/IssueIcons";
 import IssueDescriptionEditor from "@/components/issues/IssueDescriptionEditor";
 import ChildIssuesSection from "@/components/issues/ChildIssuesSection";
 import IssueLinksSection from "@/components/issues/IssueLinksSection";
+import DevelopmentSection from "@/components/issues/DevelopmentSection";
 import AttachmentsSection from "@/components/issues/AttachmentsSection";
 import TransferDialog from "@/components/bulk/TransferDialog";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -612,6 +613,7 @@ export default function IssueView({
                 onIssueUnlinked={sections.onIssueUnlinked}
                 onOpenIssue={openIssue}
               />
+              <DevelopmentSection links={issue.devLinks} />
               <AttachmentsSection
                 issueId={issue.id}
                 attachments={issue.attachments}

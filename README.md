@@ -243,8 +243,8 @@
   - Optional **public projects**: a project can grant read-only access to
     visitors with no account.
   - Optional OIDC single sign-on with real ID token signature verification.
-  - Personal access tokens for the REST API and for Claude, scoped to the
-    owner's projects, each read-only or read and write.
+  - Personal access tokens for the REST API and for Claude, each read-only or
+    read and write, for all of the owner's projects or only chosen ones.
   - **Deactivate** someone who has left, in **System Settings > Users**: they're
     signed out, their access tokens stop working for good, and they can't be
     given new work. Their issues, comments and history stay. If they run any
@@ -264,8 +264,20 @@
 - 🤖 **Claude access (MCP)**: connect Claude to Tamam and ask it to assign
   issues to people, create and update them, comment, or find them. See
   [Connecting Claude](#-connecting-claude-mcp).
+- ⚡ **Automation** (Project Settings > Automation): rules such as *when a
+  component is added, assign the issue to the component's lead*. A rule can start
+  when an issue is created, changes status, or gets a component or label, or when a
+  pull request is opened or merged. It can assign, change the status or priority,
+  add a label, or add to the active sprint. An optional TQL filter narrows it down.
+- 📝 **Issue templates** (Project Settings > Issue templates): a starting
+  description for each type of issue, filled in on the Create issue form.
+- 🐙 **GitHub**: pull requests and commits that mention an issue's key show on
+  that issue. See [Connecting GitHub](#-connecting-github).
+- 🪝 **Webhooks**, sent again for about 21 hours when the receiver is down. Each
+  webhook's delivery list shows what was sent, and can send it again.
 - ⚙️ **Project Settings**: a list of sections down the left: Details,
-  Components, Labels, Custom fields, Members, Roles, Visibility, Workflow and Webhooks.
+  Components, Labels, Custom fields, Issue templates, Members, Roles, Visibility,
+  Workflow, Automation, Webhooks and GitHub.
   Members and roles are tables edited in place. A section with unsaved changes
   shows a bar to save or discard them. `?section=` in the address opens a
   section directly. **System Settings** has the same layout: Users, Single
@@ -602,9 +614,9 @@ These work with any token:
 | Tool | What it does |
 | --- | --- |
 | `list_projects` | The projects you can see. |
-| `get_project` | Who is on a project and how much open work each has, its statuses, sprints, versions, components, labels and custom fields. |
+| `get_project` | Who is on a project and how much open work each has, its statuses, sprints, versions, components, labels, custom fields and issue templates. |
 | `search_issues` | Find issues with TQL. |
-| `get_issue` | One issue in full, with its latest comments. |
+| `get_issue` | One issue in full, with its pull requests, commits and latest comments. |
 | `get_issue_history` | All its comments, or every change made to it. |
 | `get_sprint` | How a sprint is going or went: progress, burndown, finished and unfinished issues. |
 | `get_report` | Velocity, epic progress, or issues by status, priority, type and assignee. |
@@ -636,12 +648,47 @@ Claude acts as the token's owner: it
 has the same permissions, follows the project's workflow, and sends the same
 notifications and webhooks. It can't delete issues, comments, sprints, versions or
 projects, or manage people and settings. Revoke the token to cut
-it off.
+it off. To keep it out of some of your projects, choose which ones the token can
+reach when you create it.
 
 To attach a file, Claude sends it with `curl` to the upload link, so it needs to
 be able to run commands and reach Tamam's address, as Claude Code can. The link
 uses the address Claude connected to. Images from a web address are downloaded
 by the Tamam server, which refuses addresses on a private network.
+
+## 🐙 Connecting GitHub
+
+Each project connects on its own, in **Project Settings → GitHub**. Tamam has to
+be reachable from the internet, because GitHub sends events to it.
+
+1. Press **Connect GitHub**. You get an address and a secret; the secret is shown
+   once.
+2. On GitHub, open the repository's **Settings → Webhooks → Add webhook**. Paste
+   both, and choose **application/json** as the content type.
+3. Choose **Let me select individual events**, then tick **Pull requests** and
+   **Pushes**.
+
+From then on, a pull request with an issue's key in its title, description or
+branch name shows under **Development** on that issue, with whether it's open, a
+draft, merged or closed. So do commits with a key in their message. Several
+repositories can use the same address and secret. Only issues of the connected
+project are linked, and only its members see the links, even if the project is
+public. Pull requests from before you connected appear when something next happens
+to them.
+
+## ⬆️ Upgrading to 0.52.0
+
+The database is updated on startup; there's nothing to run. Two things to know if
+you have webhooks:
+
+- **A delivery that fails is tried again** after 1 minute, then 5 and 30 minutes,
+  then 2, 6 and 12 hours. A receiver that fails after acting on an event will see
+  that event again. Every attempt has the same `X-Tamam-Delivery`, so it can skip
+  ones it has already handled.
+- **Events caused by an automation rule** name it in `automation`. Their `actor`
+  is the rule's owner.
+
+Access tokens you already have still reach every project you can see.
 
 ## ⬆️ Upgrading to 0.51.0
 

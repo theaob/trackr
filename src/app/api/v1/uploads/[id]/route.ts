@@ -15,11 +15,11 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   if (!taken) {
     return NextResponse.json({ error: "This upload link has expired or has been used. Ask for a new one." }, { status: 404 });
   }
-  const { link, user, giveBack } = taken;
+  const { link, user, projectIds, giveBack } = taken;
   try {
     if (!request.body) throw new ImageError("Send the image as the request's body.");
     const bytes = await readLimited(request.body as unknown as AsyncIterable<Uint8Array>);
-    const attachment = await runAsUser(user, () => attachImage(link.issueId, bytes, link.fileName));
+    const attachment = await runAsUser(user, () => attachImage(link.issueId, bytes, link.fileName), { projectIds });
     return NextResponse.json({ issue: link.issueKey, attachment }, { status: 201 });
   } catch (error) {
     giveBack();

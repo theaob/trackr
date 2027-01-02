@@ -9,5 +9,7 @@ export async function register() {
     startEmailSchedule();
     const { startReminderSchedule } = await import("@/lib/dueReminders");
     startReminderSchedule();
+    const { startWebhookRetries } = await import("@/lib/webhookEvents");
+    startWebhookRetries();
   }
 }

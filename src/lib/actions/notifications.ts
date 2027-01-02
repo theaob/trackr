@@ -2,6 +2,15 @@
 
 import prisma from "@/lib/db";
 import { requireUser, toActionError } from "@/lib/auth/guards";
+import { projectLimit } from "@/lib/auth/actingUser";
+
+/** The caller's notifications. An access token limited to certain projects gets only theirs. */
+async function ownNotifications(userId: string) {
+  const limit = projectLimit();
+  if (!limit) return { userId };
+  const projects = await prisma.project.findMany({ where: { id: { in: limit } }, select: { key: true } });
+  return { userId, OR: projects.map((p) => ({ link: { startsWith: `/projects/${p.key}/` } })) };
+}
 
 /**
  * Notifications belong to the signed-in user.
@@ -13,7 +22,7 @@ export async function getUserNotifications(_userId?: string) {
   try {
     const user = await requireUser();
     return await prisma.notification.findMany({
-      where: { userId: user.id },
+      where: await ownNotifications(user.id),
       orderBy: { createdAt: "desc" },
       take: 30,
     });
@@ -29,7 +38,7 @@ export async function markNotificationAsRead(id: string) {
 
     // Scoped update: a notification belonging to someone else matches nothing.
     const result = await prisma.notification.updateMany({
-      where: { id, userId: user.id },
+      where: { id, ...(await ownNotifications(user.id)) },
       data: { read: true },
     });
 
@@ -47,7 +56,7 @@ export async function markAllNotificationsAsRead(_userId?: string) {
   try {
     const user = await requireUser();
     await prisma.notification.updateMany({
-      where: { userId: user.id, read: false },
+      where: { ...(await ownNotifications(user.id)), read: false },
       data: { read: true },
     });
     return { success: true as const };
@@ -67,7 +76,7 @@ export async function getInboxNotifications(options: { cursor?: string | null; u
     const user = await requireUser();
     const cursor = typeof options.cursor === "string" && options.cursor ? options.cursor : null;
     const rows = await prisma.notification.findMany({
-      where: { userId: user.id, ...(options.unreadOnly ? { read: false } : {}) },
+      where: { ...(await ownNotifications(user.id)), ...(options.unreadOnly ? { read: false } : {}) },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: INBOX_PAGE + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -84,7 +93,7 @@ export async function getInboxNotifications(options: { cursor?: string | null; u
 export async function getUnreadNotificationCount(): Promise<number> {
   try {
     const user = await requireUser();
-    return await prisma.notification.count({ where: { userId: user.id, read: false } });
+    return await prisma.notification.count({ where: { ...(await ownNotifications(user.id)), read: false } });
   } catch {
     return 0;
   }

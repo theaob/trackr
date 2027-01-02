@@ -1,3 +1,4 @@
+import { createHmac } from "crypto";
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { startFakeMailServer } from "../src/test/fakeMailServer";
@@ -450,9 +451,10 @@ test.describe.serial("accessibility", () => {
       "Custom fields": ["Create custom field", "Create custom field"],
       Members: ["Add member", "Add a member"],
       Roles: ["Create role", "Create role"],
+      Automation: ["New rule", "New rule"],
       Webhooks: ["Create webhook", "Create webhook"],
     };
-    for (const section of ["Components", "Labels", "Custom fields", "Members", "Roles", "Visibility", "Workflow", "Webhooks"]) {
+    for (const section of ["Components", "Labels", "Custom fields", "Issue templates", "Members", "Roles", "Visibility", "Workflow", "Automation", "Webhooks", "GitHub"]) {
       await nav.getByRole("button", { name: new RegExp(`^${section}`) }).click();
       await expect(page.getByRole("heading", { level: 2, name: section, exact: true })).toBeVisible();
       await expectNoSeriousViolations(page, `Settings, ${section.toLowerCase()}`);
@@ -503,6 +505,76 @@ test.describe.serial("accessibility", () => {
       await expect(page.getByRole("heading", { level: 2, name: section, exact: true })).toBeVisible();
       await expectNoSeriousViolations(page, `System settings, ${section.toLowerCase()}`);
     }
+  });
+
+  test("automation, a template, and GitHub: set up, then seen on an issue", async () => {
+    test.setTimeout(60_000);
+    await page.goto("/projects/APOLLO/settings?section=templates");
+    await page.getByRole("button", { name: "Bug", exact: true }).click();
+    await page.getByPlaceholder(/What new bugs start with/).fill("## Steps to reproduce");
+    await page.getByRole("region", { name: "Unsaved changes" }).getByRole("button", { name: /^Save/ }).click();
+    await expect(page.getByText("Template saved").first()).toBeVisible();
+
+    const nav = page.getByRole("navigation", { name: "Project settings" });
+    await nav.getByRole("button", { name: /^Automation/ }).click();
+    await page.getByRole("button", { name: "New rule", exact: true }).click();
+    const rule = page.getByRole("dialog", { name: "New rule" });
+    await rule.getByLabel(/^Name/).fill("Bugs are urgent");
+    await rule.getByLabel(/matching/).fill("type = BUG");
+    await rule.getByRole("combobox", { name: "Step 1" }).click();
+    await page.getByRole("option", { name: /priority/i }).click();
+    await expectNoSeriousViolations(page, "New rule, filled in", "[role=dialog]");
+    await rule.getByRole("button", { name: "Create rule" }).click();
+    await expect(rule).toBeHidden();
+    await expect(page.getByText("Bugs are urgent", { exact: true })).toBeVisible();
+    await expectNoSeriousViolations(page, "Settings, a rule");
+
+    await nav.getByRole("button", { name: /^GitHub/ }).click();
+    await page.getByRole("button", { name: "Connect GitHub" }).click();
+    const address = await page.getByLabel("Payload URL").first().inputValue();
+    const secret = await page.getByLabel("Secret", { exact: true }).first().inputValue();
+    await expectNoSeriousViolations(page, "Settings, GitHub connected");
+
+    await page.goto("/projects/APOLLO/issues");
+    const create = page.getByRole("dialog", { name: "Create issue" });
+    // The shortcut only works once the page has loaded its scripts.
+    await expect(async () => {
+      if (!(await create.isVisible())) await page.keyboard.press("c");
+      await expect(create).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await create.getByRole("combobox", { name: "Type" }).click();
+    await page.getByRole("option", { name: "Bug" }).click();
+    await create.getByRole("textbox", { name: "Title" }).fill("Crash on launch");
+    await expect(create.locator("textarea")).toHaveValue("## Steps to reproduce");
+    await create.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(create).toBeHidden();
+
+    await page.goto(`/projects/APOLLO/issues?tql=${encodeURIComponent('title ~ "Crash on launch"')}`);
+    const list = page.getByRole("main");
+    await expect(list.getByText("Crash on launch").first()).toBeVisible();
+    const key = /APOLLO-\d+/.exec((await list.textContent())!)![0];
+    const body = JSON.stringify({
+      action: "opened",
+      repository: { full_name: "acme/app" },
+      pull_request: { number: 7, html_url: "https://github.com/acme/app/pull/7", title: `Fix ${key}`, state: "open", user: { login: "octo" }, updated_at: new Date().toISOString() },
+    });
+    const sent = await page.request.post(address, {
+      data: body,
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "pull_request",
+        "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+      },
+    });
+    expect(sent.status()).toBe(200);
+
+    await page.goto(`/projects/APOLLO/issues/${key}`);
+    await expect(page.getByText("Steps to reproduce").first()).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Priority" })).toContainText("High");
+    await expect(page.getByRole("link", { name: `Fix ${key}` })).toBeVisible();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect(page.getByText("Automation (Bugs are urgent)")).toBeVisible();
+    await expectNoSeriousViolations(page, "Issue page with a pull request");
   });
 
   test("backups: made, downloaded, deleted", async () => {

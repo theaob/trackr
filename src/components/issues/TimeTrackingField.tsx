@@ -83,7 +83,7 @@ function EstimateInput({
         type="button"
         onClick={startEdit}
         disabled={disabled}
-        className={`text-xs text-left ${
+        className={`min-h-6 text-xs text-left ${
           disabled ? "cursor-default" : "hover:underline cursor-pointer"
         } text-ink`}
       >
@@ -273,12 +273,12 @@ export default function TimeTrackingField({
         <EstimateInput label="Remaining" value={remainingEstimateSeconds} disabled={!canEdit} onSave={saveRemaining} />
       </div>
 
-      <div className="mt-1.5 flex items-center gap-3">
+      <div className="mt-0.5 flex items-center gap-3">
         {canLogWork && !logging && (
           <button
             type="button"
             onClick={() => setLogging(true)}
-            className="text-[11px] text-accent hover:underline font-semibold flex items-center gap-0.5"
+            className="min-h-6 text-[11px] text-accent hover:underline font-semibold flex items-center gap-0.5"
           >
             <Plus className="w-3 h-3" />
             Log work
