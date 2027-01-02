@@ -27,3 +27,19 @@ export function statusAfterUnarchive(
   if (version.statusBeforeArchive) return version.statusBeforeArchive === "RELEASED" ? "RELEASED" : "UNRELEASED";
   return version.releaseDate && version.releaseDate <= now ? "RELEASED" : "UNRELEASED";
 }
+
+/**
+ * A name for the version after this one: its last number, plus one (0.48.1
+ * becomes 0.48.2), past any already in use. Empty when it has no number.
+ */
+export function nextVersionName(name: string, taken: string[] = []): string {
+  const used = new Set(taken.map((t) => t.trim().toLowerCase()));
+  let next = name.trim();
+  do {
+    const match = next.match(/^([\s\S]*?)(\d{1,15})(\D*)$/);
+    if (!match) return "";
+    const [, before, digits, after] = match;
+    next = `${before}${String(Number(digits) + 1).padStart(digits.length, "0")}${after}`;
+  } while (used.has(next.toLowerCase()));
+  return next;
+}

@@ -193,13 +193,18 @@ export function registerVersionWrites(server: McpServer, user: SessionUser) {
     {
       title: "Release a version",
       description:
-        "Mark an unreleased version as released. If it has unfinished issues, say what happens to them with unfinished or move_unfinished_to; without either, nothing is released and they are listed, so you can ask.",
+        "Mark an unreleased version as released. If it has unfinished issues, say what happens to them with unfinished or move_unfinished_to; without either, nothing is released and they are listed, so you can ask. next_version also creates the version after it.",
       inputSchema: {
         project: projectKey,
         version: z.string().min(1).describe("The unreleased version's name or id"),
         release_date: date.optional().describe("YYYY-MM-DD. Default: today"),
         unfinished: z.enum(["keep", "remove"]).optional().describe("Keep unfinished issues in it, or leave them without a version"),
-        move_unfinished_to: z.string().min(1).optional().describe("Another unreleased version's name or id to move them to"),
+        move_unfinished_to: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Another unreleased version's name or id to move them to, or next_version's name"),
+        next_version: versionName.optional().describe("Also create an unreleased version with this name, for the work that comes next"),
       },
       annotations: { ...CHANGES, destructiveHint: true, idempotentHint: false },
     },
@@ -210,6 +215,7 @@ export function registerVersionWrites(server: McpServer, user: SessionUser) {
         release_date?: string;
         unfinished?: "keep" | "remove";
         move_unfinished_to?: string;
+        next_version?: string;
       }) => {
         if (args.unfinished && args.move_unfinished_to) {
           throw new ToolError("Give unfinished or move_unfinished_to, not both.");
@@ -217,7 +223,10 @@ export function registerVersionWrites(server: McpServer, user: SessionUser) {
         const project = await findProject(user, args.project);
         await requireProjectPermission(project.id, "MANAGE_VERSIONS");
         const id = await versionNamed(project.id, args.version);
-        const target = args.move_unfinished_to && (await versionNamed(project.id, args.move_unfinished_to));
+        const sameName = (a?: string, b?: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+        const toNext = sameName(args.move_unfinished_to, args.next_version);
+        if (args.next_version) await requireFreeVersionName(project.id, args.next_version);
+        const target = !toNext && args.move_unfinished_to && (await versionNamed(project.id, args.move_unfinished_to));
         if (target === id) throw new ToolError("Unfinished issues can't move to the version being released.");
 
         const unfinished = await prisma.issue.findMany({
@@ -225,7 +234,7 @@ export function registerVersionWrites(server: McpServer, user: SessionUser) {
           select: { key: true, title: true, status: true },
           orderBy: { createdAt: "asc" },
         });
-        if (unfinished.length > 0 && !args.unfinished && !target) {
+        if (unfinished.length > 0 && !args.unfinished && !target && !toNext) {
           return reply(
             {
               error: `Not released: ${unfinished.length} unfinished. Choose unfinished "keep" or "remove", or move_unfinished_to another version.`,
@@ -234,16 +243,19 @@ export function registerVersionWrites(server: McpServer, user: SessionUser) {
             true
           );
         }
-        const { version } = unwrap(
+        const { version, nextVersion } = unwrap(
           await releaseVersion(id, {
             releaseDate: args.release_date ?? todayKey(),
             // Undefined leaves them where they are; null takes them out.
             moveUnresolvedToVersionId: target || (args.unfinished === "remove" ? null : undefined),
+            nextVersionName: args.next_version,
+            moveUnresolvedToNext: toNext,
           })
         );
         return reply({
           ...versionSummary(version),
           unfinishedIssues: unfinished.map((i) => i.key),
+          ...(nextVersion && { nextVersion: versionSummary(nextVersion) }),
           path: releasesPath(project.key),
         });
       }

@@ -24,6 +24,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/compo
 import { useToast } from "@/components/ui/Toast";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { backlogMoveTargets } from "@/lib/board";
+import { BACKLOG_SORTS, sortBacklog, type BacklogSort } from "@/lib/backlogSort";
 import { EMPTY_SELECTION, extendSelection, pruneSelection, toggleSelection, type SelectionState } from "@/lib/selection";
 import { useCurrentUser } from "@/context/UserContext";
 import { useSearch } from "@/context/SearchContext";
@@ -337,6 +338,15 @@ export default function BacklogView({
   // Check if filtering is active (reordering is paused when search or epic filters are on)
   const isFiltered = Boolean(searchQuery.trim() || selectedEpicId !== "ALL");
 
+  // A sort is only a way of looking: it never changes the team's own order, so
+  // moves work on that order and dragging waits until it's back on screen.
+  const [sort, setSort] = useState<BacklogSort>("TEAM");
+  const reorderPaused = isFiltered
+    ? "Reordering is paused while the list is filtered"
+    : sort !== "TEAM"
+      ? "Reordering is paused while the list is sorted"
+      : null;
+
   const dedupeById = <T extends { id: string }>(items: T[]): T[] => {
     const seen = new Set<string>();
     return items.filter((item) => {
@@ -541,7 +551,7 @@ export default function BacklogView({
 
   // Move Issue to Top or Bottom of Current Container
   const handleReorderEdge = live.holding(async (issueId: string, position: "top" | "bottom") => {
-    if (!permissions.canMoveIssue || isFiltered || issueId.startsWith("temp-")) return;
+    if (!permissions.canMoveIssue || reorderPaused || issueId.startsWith("temp-")) return;
     const targetIssue = issues.find((i) => i.id === issueId);
     if (!targetIssue) return;
 
@@ -595,7 +605,7 @@ export default function BacklogView({
   };
 
   const dropIssue = async (result: DropResult) => {
-    if (!permissions.canMoveIssue || isFiltered) {
+    if (!permissions.canMoveIssue || reorderPaused) {
       return;
     }
 
@@ -845,11 +855,11 @@ export default function BacklogView({
   // ---- Selecting several rows ------------------------------------------------
   const visibleRowIds = useMemo(() => {
     const ids: string[] = [];
-    if (!isKanban) for (const s of [...activeSprints, ...futureSprints]) ids.push(...getSprintIssues(s.id).map((i) => i.id));
-    ids.push(...backlogIssues.map((i) => i.id));
+    if (!isKanban) for (const s of [...activeSprints, ...futureSprints]) ids.push(...sortBacklog(getSprintIssues(s.id), sort).map((i) => i.id));
+    ids.push(...sortBacklog(backlogIssues, sort).map((i) => i.id));
     return ids;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- getSprintIssues reads these
-  }, [issues, sprints, backlogIssues, isKanban, activeSprints, futureSprints, filteredIssues]);
+  }, [issues, sprints, backlogIssues, isKanban, activeSprints, futureSprints, filteredIssues, sort]);
 
   useEffect(() => setSelection((prev) => pruneSelection(prev, visibleRowIds)), [visibleRowIds]);
 
@@ -921,10 +931,11 @@ export default function BacklogView({
   });
 
   const statusColor = (name: string) => statuses.find((st) => st.name === name)?.color;
-  const dragBlockedReason = !permissions.canMoveIssue ? null : isFiltered ? "Reordering is paused while the list is filtered" : null;
+  const dragBlockedReason = permissions.canMoveIssue ? reorderPaused : null;
   const selectable = permissions.canMoveIssue || permissions.canEditIssue;
 
-  const renderRows = (list: Issue[]) => {
+  const renderRows = (inTeamOrder: Issue[]) => {
+    const list = sortBacklog(inTeamOrder, sort);
     const order = list.map((i) => i.id);
     return list.map((issue, index) => (
       <BacklogRow
@@ -933,7 +944,7 @@ export default function BacklogView({
         index={index}
         statusColor={statusColor(issue.status)}
         doneStatusNames={doneStatusNames}
-        canDrag={permissions.canMoveIssue && !isFiltered && !issue.id.startsWith("temp-")}
+        canDrag={permissions.canMoveIssue && !reorderPaused && !issue.id.startsWith("temp-")}
         dragBlockedReason={dragBlockedReason}
         selectable={selectable}
         selected={selection.ids.has(issue.id)}
@@ -942,7 +953,7 @@ export default function BacklogView({
         canMove={permissions.canMoveIssue}
         moveTargets={backlogMoveTargets(issue, sprints, isKanban)}
         onMove={(sprintId) => handleMoveIssue(issue.id, sprintId)}
-        onReorder={isFiltered ? undefined : (edge) => handleReorderEdge(issue.id, edge)}
+        onReorder={reorderPaused ? undefined : (edge) => handleReorderEdge(issue.id, edge)}
         canMoveUp={index > 0}
         canMoveDown={index < list.length - 1}
       />
@@ -980,7 +991,13 @@ export default function BacklogView({
             {isKanban ? "Groom and prioritize work before it's pulled onto the board." : "Plan sprints, groom stories and estimate points."}
           </p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 text-xs text-ink-2">
+            <span aria-hidden="true">Sort</span>
+            <div className="w-36">
+              <Select aria-label="Sort by" value={sort} onChange={(v) => setSort(v as BacklogSort)} options={BACKLOG_SORTS} />
+            </div>
+          </div>
           {epics.length > 0 && (
             <div className="flex items-center gap-1">
               <div className="w-48">
@@ -1056,7 +1073,7 @@ export default function BacklogView({
                   issueCount={sprintIssues.length}
                   points={{ total: totalPoints, done: isActive || donePoints > 0 ? donePoints : undefined }}
                   goal={sprint.goal}
-                  reorderPaused={isFiltered}
+                  reorderPaused={dragBlockedReason}
                   collapsed={!!collapsedSprints[sprint.id]}
                   onToggleCollapsed={() => toggleSprintCollapse(sprint.id)}
                   emptyText="Nothing planned yet. Drag issues here, or create one below."
@@ -1120,7 +1137,7 @@ export default function BacklogView({
             title="Backlog"
             issueCount={backlogIssues.length}
             points={{ total: backlogIssues.reduce((sum, i) => sum + (Number(i.storyPoints) || 0), 0) }}
-            reorderPaused={isFiltered}
+            reorderPaused={dragBlockedReason}
             collapsed={!!collapsedSprints.backlog}
             onToggleCollapsed={() => toggleSprintCollapse("backlog")}
             emptyText="The backlog is empty."

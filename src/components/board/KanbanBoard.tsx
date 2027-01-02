@@ -18,7 +18,7 @@ import { useSearch } from "@/context/SearchContext";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
 import { prettifyStatusName, isDoneStatus, getDoneStatusNames } from "@/lib/workflowDisplay";
 import { ChevronDown, ChevronRight, MoreHorizontal, Pencil, Rocket, ListTodo } from "lucide-react";
-import { boardFiltersToTQL, matchesBoardFilters, moveTargets, NO_BOARD_FILTERS, sprintProgress, type BoardFilterState } from "@/lib/board";
+import { EXPEDITE_LANE, MAIN_LANE, boardFiltersToTQL, matchesBoardFilters, moveTargets, needsExpediteRow, NO_BOARD_FILTERS, sprintProgress, type BoardFilterState } from "@/lib/board";
 import { IconButton } from "@/components/ui/Button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/Menu";
 import { useToast } from "@/components/ui/Toast";
@@ -37,6 +37,8 @@ interface KanbanBoardProps {
   initialIssues: Issue[];
   /** How many there are in all, when the server left some out. */
   initialTotal?: number;
+  /** How many were done too long ago to show. Kanban only. */
+  initialHiddenDone?: number;
   users: User[];
   sprints: Sprint[];
   versions?: Version[];
@@ -59,6 +61,7 @@ export default function KanbanBoard({
   project,
   initialIssues,
   initialTotal = initialIssues.length,
+  initialHiddenDone = 0,
   users,
   sprints,
   versions = [],
@@ -68,6 +71,7 @@ export default function KanbanBoard({
   initialEpics,
 }: KanbanBoardProps) {
   const router = useRouter();
+  const { toast } = useToast();
 
   // Kanban ignores sprints entirely: the board is every non-backlog issue in
   // continuous flow, never scoped to whatever happens to be "active".
@@ -110,14 +114,23 @@ export default function KanbanBoard({
   // How many of the board's issues it has no room for.
   const [notShown, setNotShown] = useState(initialTotal - initialIssues.length);
 
+  // Issues a Kanban board leaves out because they were done a while ago, until asked for.
+  const [hiddenDone, setHiddenDone] = useState(initialHiddenDone);
+  const [withOldDone, setWithOldDone] = useState(false);
+  const [togglingDone, setTogglingDone] = useState(false);
+  const showBoard = (fresh: NonNullable<Awaited<ReturnType<typeof getBoardIssues>>>) => {
+    setIssues(fresh.issues as unknown as Issue[]);
+    setNotShown(fresh.total - fresh.issues.length);
+    setHiddenDone(fresh.hiddenDone);
+  };
+
   // Cards moved, sprints started and work added by anyone else.
   const live = useLiveRefresh(project.id, async () => {
     const openSprints = isKanban ? [] : await getSprintOptions(project.id);
-    const fresh = await getBoardIssues(project.id, openSprints.find((s) => s.status === "ACTIVE")?.id);
+    const fresh = await getBoardIssues(project.id, openSprints.find((s) => s.status === "ACTIVE")?.id, { withOldDone });
     if (!fresh) return null;
     return () => {
-      setIssues(fresh.issues as unknown as Issue[]);
-      setNotShown(fresh.total - fresh.issues.length);
+      showBoard(fresh);
       if (!isKanban) {
         setBoardSprints((prev) => [
           ...openSprints.map((s) => ({ ...prev.find((p) => p.id === s.id), ...s }) as Sprint),
@@ -126,6 +139,14 @@ export default function KanbanBoard({
         ]);
       }
     };
+  });
+  const toggleOldDone = live.holding(async () => {
+    setTogglingDone(true);
+    const fresh = await getBoardIssues(project.id, null, { withOldDone: !withOldDone }).catch(() => null);
+    setTogglingDone(false);
+    if (!fresh) return void toast({ title: "Couldn't load the board", tone: "danger" });
+    setWithOldDone(!withOldDone);
+    showBoard(fresh);
   });
   const releaseDrag = React.useRef<(() => void) | null>(null);
 
@@ -265,7 +286,9 @@ export default function KanbanBoard({
   useEffect(() => {
     setIssues(initialIssues);
     setNotShown(initialTotal - initialIssues.length);
-  }, [initialIssues, initialTotal]);
+    setHiddenDone(initialHiddenDone);
+    setWithOldDone(false);
+  }, [initialIssues, initialTotal, initialHiddenDone]);
 
   // Issues created elsewhere (quick create, the backlog) arrive as tamam:issue-created
   useEffect(() => {
@@ -289,7 +312,6 @@ export default function KanbanBoard({
 
   // Filters: chips for people, type and priority, plus "only mine".
   const [filters, setFilters] = useState<BoardFilterState>(NO_BOARD_FILTERS);
-  const { toast } = useToast();
 
   const boardStatusNames = useMemo(() => new Set(COLUMNS.map((c) => c.id)), [COLUMNS]);
   const doneStatusNames = useMemo(() => {
@@ -341,10 +363,21 @@ export default function KanbanBoard({
     return issues.filter((i) => i.type === "EPIC");
   }, [issues, initialEpics]);
 
+  // Ungrouped, the board is one row, until there's Highest priority work.
+  const expedite = useMemo(
+    () => groupBy === "NONE" && needsExpediteRow(filteredIssues, doneStatusNames),
+    [groupBy, filteredIssues, doneStatusNames]
+  );
+
   // Build Swimlanes based on groupBy
   const swimlanes = useMemo<Swimlane[]>(() => {
     if (groupBy === "NONE") {
-      return [{ id: "ALL", title: "" }];
+      return expedite
+        ? [
+            { id: EXPEDITE_LANE, title: "Expedite", priority: "HIGHEST" },
+            { id: MAIN_LANE, title: "Everything else" },
+          ]
+        : [{ id: MAIN_LANE, title: "" }];
     }
 
     if (groupBy === "ASSIGNEE") {
@@ -386,15 +419,15 @@ export default function KanbanBoard({
       }));
     }
 
-    return [{ id: "ALL", title: "" }];
-  }, [groupBy, issues, users, epics]);
+    return [{ id: MAIN_LANE, title: "" }];
+  }, [groupBy, expedite, issues, users, epics]);
 
   // Get issues for a specific cell (swimlane + status)
   const getCellIssues = (swimlaneId: string, status: IssueStatus): Issue[] => {
     const list = filteredIssues.filter((issue) => {
       if (issue.status !== status) return false;
 
-      if (groupBy === "NONE") return true;
+      if (groupBy === "NONE") return laneOf(issue) === swimlaneId;
 
       if (groupBy === "ASSIGNEE") {
         if (swimlaneId === "UNASSIGNED") return !issue.assigneeId;
@@ -428,7 +461,7 @@ export default function KanbanBoard({
       const [laneId, status] = droppableId.split("::");
       return { laneId, status: status as IssueStatus };
     }
-    return { laneId: "ALL", status: droppableId as IssueStatus };
+    return { laneId: MAIN_LANE, status: droppableId as IssueStatus };
   };
 
   // The lane an issue sits in under the current grouping.
@@ -436,7 +469,7 @@ export default function KanbanBoard({
     if (groupBy === "ASSIGNEE") return issue.assigneeId ?? "UNASSIGNED";
     if (groupBy === "EPIC") return issue.parentId ?? "NO_EPIC";
     if (groupBy === "PRIORITY") return issue.priority;
-    return "ALL";
+    return expedite && issue.priority === "HIGHEST" ? EXPEDITE_LANE : MAIN_LANE;
   };
 
   /**
@@ -696,6 +729,19 @@ export default function KanbanBoard({
           </div>
         )}
 
+        {hiddenDone > 0 && (
+          <p className="my-1 text-xs text-ink-2">
+            {withOldDone
+              ? `Showing ${hiddenDone.toLocaleString()} ${hiddenDone === 1 ? "issue" : "issues"} done a while ago.`
+              : `${hiddenDone.toLocaleString()} ${hiddenDone === 1 ? "issue" : "issues"} done more than ${
+                  project.hideDoneAfterDays === 1 ? "a day" : `${project.hideDoneAfterDays} days`
+                } ago ${hiddenDone === 1 ? "is" : "are"} hidden.`}{" "}
+            <button type="button" onClick={toggleOldDone} disabled={togglingDone} className="font-medium text-accent hover:underline disabled:opacity-60">
+              {withOldDone ? "Hide" : "Show"} {hiddenDone === 1 ? "it" : "them"}
+            </button>
+          </p>
+        )}
+
         <NotShownNotice count={notShown} where="on this board" href={moreFiltersHref} />
 
         <BoardFilters
@@ -743,7 +789,7 @@ export default function KanbanBoard({
         className="relative flex-1 snap-x snap-mandatory overflow-auto scroll-smooth pb-3 md:snap-none"
       >
         <DragDropContext onBeforeCapture={() => (releaseDrag.current = live.hold())} onDragEnd={handleDragEnd}>
-          {groupBy === "NONE" ? (
+          {groupBy === "NONE" && !expedite ? (
             <div className="flex h-full min-w-max items-start gap-3 md:grid md:min-w-0" style={gridStyle}>
               {COLUMNS.map((col) => (
                 <KanbanColumn
@@ -755,7 +801,7 @@ export default function KanbanBoard({
                   title={col.title}
                   color={col.color}
                   wipLimit={col.wipLimit}
-                  issues={getCellIssues("ALL", col.id)}
+                  issues={getCellIssues(MAIN_LANE, col.id)}
                   onIssueClick={(issue) => setActiveIssue(issue)}
                   doneStatusNames={doneStatusNames}
                   onSelectEpic={handleOpenEpic}
@@ -816,6 +862,8 @@ export default function KanbanBoard({
                             key={`${lane.id}::${col.id}`}
                             id={col.id}
                             droppableId={`${lane.id}::${col.id}`}
+                            // Dragging a card out of Expedite would have to guess its new priority.
+                            dropType={expedite ? lane.id : undefined}
                             title={col.title}
                             wipLimit={col.wipLimit}
                             showHeader={false}

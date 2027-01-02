@@ -140,6 +140,15 @@ test.describe.serial("accessibility", () => {
     await expect(page.getByRole("combobox", { name: "Status" })).toBeVisible();
     await expectNoSeriousViolations(page, "Issue page");
 
+    // Well over the 1 MB Next lets a server action take by default.
+    const png = Buffer.concat([
+      Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+      Buffer.alloc(24 * 1024 * 1024),
+    ]);
+    await page.locator("input[type=file][multiple]").setInputFiles({ name: "large.png", mimeType: "image/png", buffer: png });
+    await expect(page.getByRole("img", { name: "large.png" })).toBeVisible();
+    await expectNoSeriousViolations(page, "Issue page with an image attached");
+
     // S opens the status picker from anywhere on the page.
     await page.getByRole("heading", { level: 1, name: "Check the issue view" }).focus();
     await page.keyboard.press("s");
@@ -166,6 +175,15 @@ test.describe.serial("accessibility", () => {
     await page.goto("/projects/APOLLO/backlog");
     await expect(page.getByRole("heading", { level: 1, name: "Backlog" })).toBeVisible();
     await expectNoSeriousViolations(page, "Backlog");
+
+    // Another order is only a way of looking at it.
+    const sortBy = async (order: string) => {
+      await page.getByLabel("Sort by").click();
+      await page.getByRole("option", { name: order }).click();
+    };
+    await sortBy("Priority");
+    await expectNoSeriousViolations(page, "Backlog, sorted by priority");
+    await sortBy("Team's order");
 
     await page.getByRole("button", { name: "Create sprint" }).click();
     const sprint = page.getByRole("region", { name: "Sprint 1" });
@@ -434,7 +452,7 @@ test.describe.serial("accessibility", () => {
       Roles: ["Create role", "Create role"],
       Webhooks: ["Create webhook", "Create webhook"],
     };
-    for (const section of ["Components", "Custom fields", "Members", "Roles", "Visibility", "Workflow", "Webhooks"]) {
+    for (const section of ["Components", "Labels", "Custom fields", "Members", "Roles", "Visibility", "Workflow", "Webhooks"]) {
       await nav.getByRole("button", { name: new RegExp(`^${section}`) }).click();
       await expect(page.getByRole("heading", { level: 2, name: section, exact: true })).toBeVisible();
       await expectNoSeriousViolations(page, `Settings, ${section.toLowerCase()}`);

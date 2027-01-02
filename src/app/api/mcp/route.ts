@@ -6,6 +6,13 @@ import { buildMcpServer } from "@/lib/mcp/server";
 
 export const dynamic = "force-dynamic";
 
+/** The address the client used, which behind a reverse proxy isn't the one this server listens on. */
+function publicOrigin(request: NextRequest): string {
+  const first = (name: string) => request.headers.get(name)?.split(",")[0].trim();
+  const own = request.nextUrl;
+  return `${first("x-forwarded-proto") ?? own.protocol.slice(0, -1)}://${first("x-forwarded-host") ?? first("host") ?? own.host}`;
+}
+
 /**
  * The MCP endpoint (Streamable HTTP), for Claude and other MCP clients.
  *
@@ -23,7 +30,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const server = buildMcpServer(auth.user, auth.token.canWrite);
+  const server = buildMcpServer(auth.user, {
+    canWrite: auth.token.canWrite,
+    tokenId: auth.token.id,
+    origin: publicOrigin(request),
+  });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

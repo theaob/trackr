@@ -30,7 +30,7 @@ import {
   unreleaseVersion,
   updateVersion,
 } from "@/lib/actions/versions";
-import { statusAfterUnarchive } from "@/lib/versionRules";
+import { nextVersionName, statusAfterUnarchive } from "@/lib/versionRules";
 
 const ids: Record<string, string> = {};
 const as = async <T>(who: string, work: () => Promise<T>) =>
@@ -147,6 +147,35 @@ describe("archiving a version", () => {
   });
 });
 
+describe("the next version", () => {
+  it("is named after this one", () => {
+    expect(["0.48.1", "2.09", "Sprint 9 (beta)", "1.9.0-rc", "Aurora"].map((n) => nextVersionName(n))).toEqual([
+      "0.48.2", "2.10", "Sprint 10 (beta)", "1.9.1-rc", "",
+    ]);
+    expect(nextVersionName("1.0", ["1.1", " 1.2 "])).toBe("1.3");
+  });
+
+  it("is created with the release, and takes what isn't done", async () => {
+    const [open, done] = [await makeIssue("Open"), await makeIssue("Done", "DONE")];
+    const v = await makeVersion("5.0", [open, done]);
+    const res = await ada(() => releaseVersion(v, { nextVersionName: " 5.1 ", moveUnresolvedToNext: true }));
+    expect(res).toMatchObject({
+      success: true,
+      version: { status: "RELEASED", issueCount: { total: 1, done: 1 } },
+      nextVersion: { name: "5.1", status: "UNRELEASED", issueCount: { total: 1, done: 0 } },
+    });
+    expect([await versionOf(open), await versionOf(done)]).toEqual([(res as any).nextVersion.id, v]);
+  });
+
+  it("needs a name of its own, or nothing is released", async () => {
+    const v = await makeVersion("6.0");
+    await makeVersion("6.1");
+    expect(await ada(() => releaseVersion(v, { nextVersionName: "6.1" }))).toMatchObject({ success: false, error: expect.stringContaining("already") });
+    expect(await ada(() => releaseVersion(v, { nextVersionName: " ", moveUnresolvedToNext: true }))).toMatchObject({ success: false });
+    expect((await row(v)).status).toBe("UNRELEASED");
+  });
+});
+
 describe.each(["released", "archived"])("a version that is %s", (state) => {
   let v: string;
   let inside: string;
@@ -155,7 +184,7 @@ describe.each(["released", "archived"])("a version that is %s", (state) => {
     inside = await makeIssue("Inside", "DONE");
     outside = await makeIssue("Outside", "DONE");
     v = await makeVersion("1.0", [inside]);
-    await ada(() => (state === "released" ? releaseVersion(v, {}) : archiveVersion(v, true)));
+    await ada<unknown>(() => (state === "released" ? releaseVersion(v, {}) : archiveVersion(v, true)));
   });
 
   it("doesn't take new issues, whichever way they come", async () => {

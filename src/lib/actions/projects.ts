@@ -325,6 +325,8 @@ export async function updateProject(
     description?: string;
     allowAnonymousViewers?: boolean;
     boardType?: string;
+    /** Days a done issue stays on a Kanban board; null keeps it there. */
+    hideDoneAfterDays?: number | null;
   }
 ) {
   try {
@@ -334,9 +336,15 @@ export async function updateProject(
       return { success: false as const, error: "Board type must be Scrum or Kanban." };
     }
 
+    const days = data.hideDoneAfterDays;
+    if (typeof days === "number" && !(Number.isInteger(days) && days >= 1 && days <= 3650)) {
+      return { success: false as const, error: "Done issues can be hidden after 1 to 3650 days." };
+    }
+
     const updated = await prisma.project.update({
       where: { id },
       data: {
+        ...(days !== undefined && { hideDoneAfterDays: days }),
         ...(data.name !== undefined && { name: data.name }),
         ...(data.description !== undefined && { description: data.description }),
         ...(data.boardType !== undefined && { boardType: data.boardType }),

@@ -15,37 +15,34 @@ export function privateWebhooksAllowed(): boolean {
   return settingOn("ALLOW_PRIVATE_WEBHOOKS");
 }
 
+const internal = new net.BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8], // "this" network
+  ["10.0.0.0", 8], // private
+  ["100.64.0.0", 10], // carrier-grade NAT
+  ["127.0.0.0", 8], // loopback
+  ["169.254.0.0", 16], // link-local / cloud metadata
+  ["172.16.0.0", 12], // private
+  ["192.168.0.0", 16], // private
+  ["224.0.0.0", 3], // multicast and reserved
+] as const) {
+  internal.addSubnet(address, prefix, "ipv4");
+  // The same addresses spelled as IPv6: mapped, IPv4-compatible and NAT64.
+  for (const start of ["::ffff:", "::", "64:ff9b::"]) internal.addSubnet(`${start}${address}`, 96 + prefix, "ipv6");
+}
+for (const [address, prefix] of [
+  ["::", 127], // unspecified and loopback
+  ["fc00::", 7], // unique local
+  ["fe80::", 10], // link-local
+  ["ff00::", 8], // multicast
+] as const) {
+  internal.addSubnet(address, prefix, "ipv6");
+}
+
+/** Whether an address is somewhere inside: this machine, its network, or nowhere a request should go. */
 export function isBlockedAddress(address: string): boolean {
   const version = net.isIP(address);
-
-  if (version === 4) {
-    const parts = address.split(".").map(Number);
-    const [a, b] = parts;
-
-    if (a === 0) return true; // "this" network
-    if (a === 10) return true; // private
-    if (a === 127) return true; // loopback
-    if (a === 169 && b === 254) return true; // link-local / cloud metadata
-    if (a === 172 && b >= 16 && b <= 31) return true; // private
-    if (a === 192 && b === 168) return true; // private
-    if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
-    if (a >= 224) return true; // multicast and reserved
-    return false;
-  }
-
-  if (version === 6) {
-    const lower = address.toLowerCase();
-    if (lower === "::" || lower === "::1") return true;
-    if (lower.startsWith("fe80")) return true; // link-local
-    if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // unique local
-    if (lower.startsWith("::ffff:")) {
-      // IPv4-mapped address: judge it by its IPv4 form.
-      return isBlockedAddress(lower.slice("::ffff:".length));
-    }
-    return false;
-  }
-
-  return false;
+  return version !== 0 && internal.check(address, version === 4 ? "ipv4" : "ipv6");
 }
 
 export interface UrlCheckResult {

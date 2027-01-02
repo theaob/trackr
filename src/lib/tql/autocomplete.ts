@@ -1,5 +1,8 @@
 import { TQLLexer } from "./lexer";
 import { TQLToken } from "./tokens";
+import { quote } from "./print";
+import { customFieldName, customFieldRef, sameFieldName } from "./customFields";
+import type { CustomFieldType } from "@/types";
 
 export interface TQLSuggestion {
   label: string;
@@ -16,6 +19,7 @@ export interface TQLAutocompleteContext {
   versions?: string[];
   labels?: string[];
   components?: string[];
+  customFields?: { name: string; type: CustomFieldType; options: string[] }[];
 }
 
 const COMMON_FIELDS = [
@@ -65,6 +69,27 @@ const TEXT_OPERATORS = [
   { label: "=", detail: "Exact match", type: "operator" as const },
 ];
 
+const CUSTOM_FIELD_DETAIL: Record<CustomFieldType, string> = {
+  TEXT: "Custom field, text",
+  NUMBER: "Custom field, number",
+  SELECT: "Custom field, one of a list",
+  MULTI_SELECT: "Custom field, several of a list",
+  CHECKBOX: "Custom field, true or false",
+  DATE: "Custom field, date",
+  URL: "Custom field, web address",
+};
+
+function fieldSuggestions(context: TQLAutocompleteContext, typed: string): TQLSuggestion[] {
+  const fields = [
+    ...COMMON_FIELDS,
+    ...(context.customFields ?? []).map((f) => ({ label: customFieldRef(f.name), detail: CUSTOM_FIELD_DETAIL[f.type], type: "field" as const })),
+  ];
+  return filterSuggestions(
+    fields.map((f) => ({ ...f, insertText: `${f.label} ` })),
+    typed
+  );
+}
+
 export function getTQLCompletions(
   query: string,
   cursorPos: number,
@@ -78,31 +103,14 @@ export function getTQLCompletions(
     !trimmedBefore ||
     /\b(AND|OR|NOT|\()\s*$/i.test(trimmedBefore)
   ) {
-    const currentWord = getCurrentWord(textBefore);
-    return filterSuggestions(
-      COMMON_FIELDS.map((f) => ({
-        label: f.label,
-        insertText: `${f.label} `,
-        detail: f.detail,
-        type: f.type,
-      })),
-      currentWord
-    );
+    return fieldSuggestions(context, getCurrentWord(textBefore));
   }
 
   // Tokenize the input up to cursor
   const lexer = new TQLLexer(textBefore);
   const tokens = lexer.tokenize().filter((t) => t.type !== "EOF");
   if (tokens.length === 0) {
-    return filterSuggestions(
-      COMMON_FIELDS.map((f) => ({
-        label: f.label,
-        insertText: `${f.label} `,
-        detail: f.detail,
-        type: f.type,
-      })),
-      ""
-    );
+    return fieldSuggestions(context, "");
   }
 
   const lastToken = tokens[tokens.length - 1];
@@ -135,14 +143,36 @@ export function getTQLCompletions(
   }
 
   // 3. Right after a field name: Suggest Operators
+  const customField = (t: TQLToken) => {
+    const name = customFieldName(t.value);
+    return name === null ? undefined : context.customFields?.find((f) => sameFieldName(f.name, name));
+  };
   const isFieldToken = (t: TQLToken) =>
     t.type === "IDENTIFIER" &&
-    COMMON_FIELDS.some((f) => f.label.toLowerCase() === t.value.toLowerCase());
+    (customFieldName(t.value) !== null || COMMON_FIELDS.some((f) => f.label.toLowerCase() === t.value.toLowerCase()));
+
+  // Still typing a field's name: at the start of a condition, with nothing after it yet.
+  const startsCondition = !secondLastToken || (secondLastToken.type === "KEYWORD" && ["AND", "OR", "NOT"].includes(secondLastToken.value));
+  if (startsCondition && lastToken.type === "IDENTIFIER" && !isFieldToken(lastToken) && lastToken.end === textBefore.length) {
+    const typed = lastToken.value.replace(/^(cf|customfield)\[/i, "");
+    const fields = fieldSuggestions(context, typed);
+    return typed === lastToken.value ? fields : fields.filter((f) => customFieldName(f.label) !== null);
+  }
 
   if (
     isFieldToken(lastToken) &&
     (!secondLastToken || secondLastToken.type === "KEYWORD" || secondLastToken.type === "LPAREN")
   ) {
+    const custom = customField(lastToken);
+    if (custom) {
+      const operators =
+        custom.type === "NUMBER" || custom.type === "DATE"
+          ? [...COMPARISON_OPERATORS, ...STANDARD_OPERATORS.slice(-2)]
+          : custom.type === "TEXT" || custom.type === "URL"
+            ? [...TEXT_OPERATORS, ...STANDARD_OPERATORS.slice(1)]
+            : STANDARD_OPERATORS;
+      return operators.map((op) => ({ ...op, insertText: `${op.label} ` }));
+    }
     const f = lastToken.value.toLowerCase();
     if (f === "summary" || f === "description" || f === "text") {
       return TEXT_OPERATORS.map((op) => ({
@@ -181,6 +211,8 @@ export function getTQLCompletions(
       ];
     }
 
+    const custom = targetFieldToken && customField(targetFieldToken);
+    if (custom) return customFieldValues(custom);
     return getFieldValues(field, context);
   }
 
@@ -204,6 +236,12 @@ export function getTQLCompletions(
   }
 
   return [];
+}
+
+function customFieldValues(field: { type: CustomFieldType; options: string[] }): TQLSuggestion[] {
+  if (field.type === "DATE") return getFieldValues("duedate", {});
+  const values = field.type === "CHECKBOX" ? ["true", "false"] : field.options.map((o) => quote(o));
+  return values.map((v) => ({ label: v, insertText: `${v} `, detail: "Custom field", type: "value" }));
 }
 
 function getFieldValues(field: string, context: TQLAutocompleteContext): TQLSuggestion[] {

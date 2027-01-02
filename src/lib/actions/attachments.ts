@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { publishChange } from "@/lib/live";
 import { revalidatePath } from "next/cache";
 import { triggerWebhooks } from "@/lib/webhookEvents";
 import {
@@ -66,6 +67,7 @@ export async function uploadAttachment(issueId: string, formData: FormData) {
       },
     });
 
+    publishChange(projectId);
     try {
       revalidatePath(`/projects/${issue.project.key}`);
     } catch {}
@@ -109,6 +111,7 @@ export async function deleteAttachment(attachmentId: string) {
     await prisma.attachment.delete({ where: { id: attachmentId } });
     await deleteAttachmentFile(attachment.issueId, attachment.storedName);
 
+    publishChange(projectId);
     try {
       revalidatePath(`/projects/${attachment.issue.project.key}`);
     } catch {}

@@ -79,6 +79,8 @@ interface IssuesListViewProps {
   versions?: Version[];
   statuses: WorkflowStatus[];
   labels?: Label[];
+  /** What cf[Name] can refer to in this project, for suggestions. */
+  customFields?: TQLAutocompleteContext["customFields"];
   initialSelectedIssueKey?: string;
   /** "tql" opens the TQL editor rather than the chips. */
   initialFilterMode?: "basic" | "tql";
@@ -123,6 +125,7 @@ export default function IssuesListView({
   versions = [],
   statuses,
   labels = [],
+  customFields,
   initialSelectedIssueKey,
   initialFilterMode,
   initialTqlQuery,
@@ -394,8 +397,9 @@ export default function IssuesListView({
       sprints: sprints.map((s) => s.name),
       versions: versions.map((v) => v.name),
       labels: labels.map((l) => l.name),
+      customFields,
     }),
-    [allProjects, project, statuses, users, sprints, versions, labels]
+    [allProjects, project, statuses, users, sprints, versions, labels, customFields]
   );
 
   const filterOptions: FilterOptions = useMemo(

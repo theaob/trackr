@@ -71,6 +71,9 @@ model Project {
   // Set while the project is archived: still readable, but nothing in it can
   // change, and lists and searches leave it out.
   archivedAt  DateTime?
+  // Kanban boards leave out issues that have been done for more than this many
+  // days. Null keeps them all.
+  hideDoneAfterDays Int? @default(14)
   leadId      String?
   lead        User?    @relation(fields: [leadId], references: [id])
   members     ProjectMember[]
@@ -336,6 +339,8 @@ model CustomFieldValue {
   customFieldId String
   customField   CustomField @relation(fields: [customFieldId], references: [id], onDelete: Cascade)
   value         String
+  // The value as a number, when it is one: text doesn't compare as numbers do.
+  numberValue   Float?
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 

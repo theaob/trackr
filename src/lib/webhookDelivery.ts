@@ -7,7 +7,7 @@ import { isBlockedAddress, privateWebhooksAllowed } from "@/lib/webhookUrl";
 
 export type Resolver = (hostname: string) => Promise<{ address: string; family: number }[]>;
 
-const systemResolver: Resolver = (hostname) => dns.lookup(hostname, { all: true });
+export const systemResolver: Resolver = (hostname) => dns.lookup(hostname, { all: true });
 
 export const BLOCKED_ADDRESS_ERROR =
   "Webhook URLs may not point at loopback, link-local or private addresses. " +

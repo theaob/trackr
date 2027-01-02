@@ -217,15 +217,11 @@ export class TQLLexer {
     while (this.pos < this.input.length) {
       const char = this.input[this.pos];
       if (char === "[") {
-        // Support cf[Environment Name] or customfield[1000]
-        while (this.pos < this.input.length && this.input[this.pos] !== "]") {
-          this.pos++;
-          this.column++;
-        }
-        if (this.pos < this.input.length && this.input[this.pos] === "]") {
-          this.pos++;
-          this.column++;
-        }
+        // cf[Environment Name], or cf["Name"] for one with brackets or quotes in it
+        const inside = this.input.slice(this.pos);
+        const length = (inside.match(/^\[\s*"(?:[^"\\]|\\[\s\S])*"\s*\]/) ?? inside.match(/^\[[^\]]*\]?/))![0].length;
+        this.pos += length;
+        this.column += length;
       } else if (this.isIdentifierPart(char)) {
         this.pos++;
         this.column++;

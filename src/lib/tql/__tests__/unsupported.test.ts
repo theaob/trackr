@@ -28,6 +28,14 @@ describe("unsupportedTqlParts", () => {
     expect(check("type = BUG ORDER BY colour")).toEqual(["ORDER BY colour"]);
   });
 
+  it("takes a custom field by name, checking what any type of field could take", () => {
+    for (const tql of ['cf[Big Customer] = "Acme"', "cf[Budget] >= 10 AND cf[Due] < now()", 'cf["Odd [name]"] is EMPTY']) expect(check(tql), tql).toEqual([]);
+    expect(check("cf[Customer] = nope()")).toEqual(["cf[Customer] = nope()"]);
+    expect(check("cf[] = 1")).toEqual(["cf[] = 1"]);
+    // Built-in names and plain words never mean a custom field.
+    expect(check('Customer = "Acme"')).toEqual(['Customer = "Acme"']);
+  });
+
   it("names values a field can't have", () => {
     expect(check("priority != Hgh")).toEqual(['priority != "Hgh"']);
     expect(check("type in (Bug, Banana)")).toEqual(['type in ("Bug", "Banana")']);

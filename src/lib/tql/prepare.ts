@@ -1,7 +1,10 @@
 import prisma from "@/lib/db";
 import { DEFAULT_WORKFLOW_STATUSES, FALLBACK_DONE_STATUS_NAMES } from "@/lib/workflow";
 import { TQLCompiler, type StatusCategoryGroup, type TQLCompiledQuery, type TQLStatusCategory } from "./compiler";
-import { checkTql } from "./unsupported";
+import type { TQLCustomField } from "./customFields";
+import { checkTql, usesCustomFields } from "./unsupported";
+import { parseFieldOptions } from "@/lib/customFieldValues";
+import type { CustomFieldType } from "@/types";
 
 /**
  * From TQL text to a database query, for everything that runs TQL: the Issues
@@ -19,8 +22,15 @@ export async function prepareTql(
     emailMatchProjectIds?: string[];
   }
 ): Promise<({ ok: true } & TQLCompiledQuery) | { ok: false; error: string }> {
-  const checked = checkTql(tql);
+  let checked = checkTql(tql);
   if (!checked.ok) return checked;
+
+  let customFields: TQLCustomField[] | undefined;
+  if (usesCustomFields(checked.query)) {
+    customFields = await customFieldsIn(scope.projectIds);
+    checked = checkTql(tql, customFields);
+    if (!checked.ok) return checked;
+  }
 
   const inScope = { projectId: { in: scope.projectIds } };
   const [activeSprints, unreleasedVersions, statusCategories] = await Promise.all([
@@ -36,8 +46,18 @@ export async function prepareTql(
     activeSprintIds: activeSprints.map((s) => s.id),
     unreleasedVersionIds: unreleasedVersions.map((v) => v.id),
     statusCategories,
+    customFields,
   });
   return { ok: true, ...compiler.compile(checked.query) };
+}
+
+/** The custom fields a query over these projects can use. */
+export async function customFieldsIn(projectIds: string[]): Promise<TQLCustomField[]> {
+  const fields = await prisma.customField.findMany({
+    where: { projectId: { in: projectIds } },
+    select: { id: true, projectId: true, name: true, type: true, options: true },
+  });
+  return fields.map((f) => ({ ...f, type: f.type as CustomFieldType, options: parseFieldOptions(f.options) }));
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   TQLValue,
   TQLOrderBy,
 } from "./ast";
+import { ANY_CUSTOM_FIELD, customFieldCondition, customFieldName, sameFieldName, type TQLCustomField } from "./customFields";
 
 export interface TQLCompilerContext {
   currentUserId?: string | null;
@@ -24,6 +25,8 @@ export interface TQLCompilerContext {
    * names are assumed.
    */
   statusCategories?: StatusCategoryGroup[];
+  /** The custom fields cf[Name] can refer to. Without them, any name is taken. */
+  customFields?: TQLCustomField[];
 }
 
 export type TQLStatusCategory = "TODO" | "IN_PROGRESS" | "DONE";
@@ -125,6 +128,9 @@ export class TQLCompiler {
     const field = node.field.toLowerCase();
     const op = node.operator;
     const val = node.value;
+
+    const customField = customFieldName(node.field);
+    if (customField !== null) return this.compileCustomField(customField, op, val);
 
     // 1. PROJECT
     if (field === "project" || field === "projectkey") {
@@ -405,6 +411,14 @@ export class TQLCompiler {
     // Nothing here understands it. unsupportedTqlParts() reports these, so a
     // query with a mistyped field is refused instead of matching everything.
     return {};
+  }
+
+  /** cf[Name]: every project can have its own field of that name, and of another type. */
+  private compileCustomField(name: string, op: TQLPredicateNode["operator"], val: TQLValue): any {
+    const fields = this.context.customFields?.filter((f) => sameFieldName(f.name, name)) ?? ANY_CUSTOM_FIELD;
+    const conditions = fields.flatMap((f) => customFieldCondition(f, op, val, (v) => this.parseDateValue(v)) ?? []);
+    if (conditions.length === 0) return {};
+    return conditions.length === 1 ? conditions[0] : { OR: conditions };
   }
 
   /** Issues whose status is in one of these categories, in their own project's workflow. */

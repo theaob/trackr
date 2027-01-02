@@ -121,9 +121,10 @@ export default function AttachmentsSection({
       setUploading(true);
       const formData = new FormData();
       formData.append("file", file);
-      const res = await uploadAttachment(issueId, formData);
+      // A proxy in front of Tamam can refuse a large file before it gets here.
+      const res = await uploadAttachment(issueId, formData).catch(() => ({ success: false as const, error: `Failed to upload "${file.name}".` }));
       setUploading(false);
-      if (res.success && res.attachment) {
+      if (res.success && "attachment" in res && res.attachment) {
         onAttachmentAdded(res.attachment as unknown as Attachment);
       } else {
         setError((res as { error?: string }).error || `Failed to upload "${file.name}".`);

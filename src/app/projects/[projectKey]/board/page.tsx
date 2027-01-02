@@ -48,6 +48,7 @@ export default async function BoardPage({ params, searchParams }: PageProps) {
         project={project as any}
         initialIssues={board.issues as any}
         initialTotal={board.total}
+        initialHiddenDone={board.hiddenDone}
         users={users as any}
         sprints={sprints as any}
         versions={versions as any}

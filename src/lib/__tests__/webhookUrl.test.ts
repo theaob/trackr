@@ -18,11 +18,15 @@ describe("isBlockedAddress", () => {
     "fe80::1",
     "fd00::1",
     "::ffff:127.0.0.1",
+    "::ffff:7f00:1", // how a URL spells the one above
+    "::ffff:a9fe:a9fe",
+    "64:ff9b::7f00:1",
+    "febf::1",
   ])("blocks %s", (address) => {
     expect(isBlockedAddress(address)).toBe(true);
   });
 
-  it.each(["8.8.8.8", "1.1.1.1", "93.184.216.34", "172.32.0.1", "2606:4700::1111"])(
+  it.each(["8.8.8.8", "1.1.1.1", "93.184.216.34", "172.32.0.1", "2606:4700::1111", "::ffff:808:808"])(
     "allows %s",
     (address) => {
       expect(isBlockedAddress(address)).toBe(false);

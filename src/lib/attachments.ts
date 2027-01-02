@@ -77,3 +77,23 @@ export function generatePastedImageFileName(mimeType: string, date: Date = new D
   return `pasted-image-${year}${month}${day}-${hours}${minutes}${seconds}.${ext}`;
 }
 
+/**
+ * What kind of image these bytes are, going by how each format starts rather
+ * than by what the sender calls it. Null for anything that can't be previewed.
+ */
+export function imageTypeOf(bytes: Uint8Array): string | null {
+  const starts = (at: number, expected: string) => [...expected].every((c, i) => bytes[at + i] === c.charCodeAt(0));
+  if (starts(0, "\x89PNG\r\n\x1a\n")) return "image/png";
+  if (starts(0, "\xff\xd8\xff")) return "image/jpeg";
+  if (starts(0, "GIF87a") || starts(0, "GIF89a")) return "image/gif";
+  if (starts(0, "RIFF") && starts(8, "WEBP")) return "image/webp";
+  return null;
+}
+
+/** A file name ending the way its type does: "chart" becomes "chart.png", and "photo.jpeg" stays. */
+export function imageFileName(name: string | undefined, mimeType: string): string {
+  const extension = MIME_TO_EXTENSION[mimeType] ?? "png";
+  const given = name?.trim() || "image";
+  const matches = extension === "jpg" ? /\.jpe?g$/i : new RegExp(`\\.${extension}$`, "i");
+  return matches.test(given) ? given : `${given}.${extension}`;
+}

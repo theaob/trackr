@@ -20,7 +20,8 @@ export interface BacklogSectionProps {
   primaryAction?: React.ReactNode;
   /** Everything else, in the section's menu. */
   menu?: React.ReactNode;
-  reorderPaused?: boolean;
+  /** Why rows can't be dragged, when they can't. */
+  reorderPaused?: string | null;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   emptyText: string;
@@ -80,7 +81,7 @@ export default function BacklogSection({
             </>
           )}
         </span>
-        {reorderPaused && <span className="text-xs text-ink-2">Reordering is paused while filtered</span>}
+        {reorderPaused && <span className="text-xs text-ink-2">{reorderPaused}</span>}
         {(primaryAction || menu) && (
           <div className="ml-auto flex items-center gap-1">
             {primaryAction}

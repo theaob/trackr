@@ -38,7 +38,7 @@ import {
 import { prepareTql } from "@/lib/tql/prepare";
 import { logFieldChanges } from "@/lib/fieldHistory";
 import { issueFieldError } from "@/lib/issueRules";
-import { isBlankFieldValue, missingRequiredField } from "@/lib/customFieldValues";
+import { isBlankFieldValue, missingRequiredField, numberValueOf } from "@/lib/customFieldValues";
 
 const USER_SELECT = { select: DISPLAY_USER_SELECT } as const;
 
@@ -190,18 +190,34 @@ const CARD_INCLUDE = {
  * A board's cards, and how many issues belong on it in all. Past the limit,
  * open work comes first and the longest-finished issues are left out. Null
  * when it couldn't be loaded, so the caller can keep what it has.
+ *
+ * A Kanban board also leaves out issues that were done longer ago than the
+ * project wants to see, unless asked for them; `hiddenDone` says how many.
  */
-export async function getBoardIssues(projectId: string, activeSprintId?: string | null) {
+export async function getBoardIssues(projectId: string, activeSprintId?: string | null, options: { withOldDone?: boolean } = {}) {
   try {
     await requireProjectAccess(projectId);
 
-    const [backlogNames, doneNames] = await Promise.all([
+    const [project, backlogNames, doneNames] = await Promise.all([
+      prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { boardType: true, hideDoneAfterDays: true } }),
       activeSprintId ? [] : getBacklogStatusNames(projectId),
       getDoneStatusNames(projectId),
     ]);
-    const where = activeSprintId
+    const onBoard: Prisma.IssueWhereInput = activeSprintId
       ? { projectId, sprintId: activeSprintId }
       : { projectId, sprintId: null, status: { notIn: backlogNames } };
+
+    const days = project.boardType === "KANBAN" && !activeSprintId ? project.hideDoneAfterDays : null;
+    const cutoff = days ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : null;
+    // Done, and not moved since: it has been done at least that long.
+    const oldDone: Prisma.IssueWhereInput | null = cutoff && {
+      status: { in: doneNames },
+      createdAt: { lt: cutoff },
+      activityLogs: { none: { action: "STATUS_CHANGED", createdAt: { gte: cutoff } } },
+    };
+    const hiddenDone = oldDone ? await prisma.issue.count({ where: { AND: [onBoard, oldDone] } }) : 0;
+    const where: Prisma.IssueWhereInput = oldDone && hiddenDone && !options.withOldDone ? { AND: [onBoard, { NOT: oldDone }] } : onBoard;
+
     const [total, open] = await Promise.all([
       prisma.issue.count({ where }),
       prisma.issue.findMany({
@@ -223,7 +239,7 @@ export async function getBoardIssues(projectId: string, activeSprintId?: string 
     const issues = [...open, ...done].sort(
       (a, b) => a.order - b.order || a.createdAt.getTime() - b.createdAt.getTime()
     );
-    return { issues, total };
+    return { issues, total, hiddenDone, hideDoneAfterDays: days };
   } catch (error) {
     console.error("Failed to fetch board issues:", error);
     return null;
@@ -703,7 +719,7 @@ export async function createIssue(data: {
           customFieldValues: {
             create: Object.entries(values)
               .filter(([, value]) => !isBlankFieldValue(value))
-              .map(([customFieldId, value]) => ({ customFieldId, value: value.trim() })),
+              .map(([customFieldId, value]) => ({ customFieldId, value: value.trim(), numberValue: numberValueOf(value) })),
           },
         },
         include: {

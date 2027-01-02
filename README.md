@@ -19,6 +19,8 @@
   - Filter chips for people, type and priority, each removable, and
     **+ Filter** to carry on in the Issues page with TQL. Group rows by
     assignee, epic or priority.
+  - While a **Highest** priority issue is unfinished, the Highest ones have a
+    row of their own, **Expedite**, above everything else.
   - Kanban WIP limits show in the column header as `3 / 4`, amber at the
     limit and red over it.
 - 🔎 **Search everything with ⌘K** (Ctrl+K on Windows and Linux):
@@ -86,7 +88,9 @@
 - 🔀 **Scrum or Kanban, per project**:
   - **Scrum**: plan sprints in the Backlog; the board shows only the active sprint.
   - **Kanban**: no sprints; the board is every issue pulled out of the Backlog, in
-    continuous flow. Switch anytime from **Project Settings → Details**.
+    continuous flow. Switch anytime from **Project Settings → Details**, which
+    also sets when done issues leave the board (after 14 days by default). The
+    board says how many it has hidden and can show them.
 - 🏃 **Backlog & sprints**:
   - Each sprint is a section with a one-line header (dates, issues, points)
     and one action, **Start sprint** or **Complete sprint**; editing,
@@ -97,6 +101,8 @@
     range, then move them to a sprint or the backlog, or change their
     assignee or priority, all at once.
   - Each row's **…** menu (or a right-click) moves it without dragging.
+  - **Sort** shows the backlog by priority, due date or newest first without
+    changing the team's own order, which comes back with **Team's order**.
   - **Create issue** at the foot of a section: type a title, press Enter,
     and the row is ready for the next one.
 - 📊 **Reports**: each opens with its headline figure, and every chart has a
@@ -125,7 +131,8 @@
   you, you're told and your text is kept.
 - 🚀 **Releases**: versions in a table (status, release date, progress), with
   each version's issues a click away. Release, edit, archive and delete from
-  the version's menu, and generate release notes. A released or archived
+  the version's menu, and generate release notes. Releasing can create the
+  next version and move what isn't finished into it. A released or archived
   version doesn't take new issues; **Mark as unreleased** opens it again.
 - 🎯 **Issue Management**:
   - Issue types: **Epic**, **Story**, **Task**, **Bug**, **Sub-task**.
@@ -137,7 +144,8 @@
   - Issue linking (**Blocks**, **Relates to**, **Duplicates**), including
     across projects.
   - Free-text labels, created inline on an issue and filterable from the
-    Issues list.
+    Issues list. Administrators rename, merge and delete them in Project
+    Settings.
   - **Components**: admin-defined sub-teams or subsystems (e.g. "Backend API",
     "Mobile App") with an optional lead, managed in Project Settings. Unlike
     labels, an issue can only pick from the project's existing set -- not
@@ -199,6 +207,10 @@
     alphabetically; the High priority view is sorted that way too. **Export CSV** downloads the columns on screen.
   - Select rows for bulk actions in the toolbar: status, assignee, priority,
     fix version, add a label, or delete.
+  - **Custom fields in TQL** by name, in square brackets: `cf[Customer] = "Acme"`,
+    `cf[Budget] >= 1000`, `cf[Review date] < now()`, `cf[Team] in (Web, Ops)`,
+    `cf[Customer] is EMPTY`. They work in searches, saved views and webhook
+    filters, and the editor suggests them.
   - **Split view**: the list on the left and the issue on the right.
 - 🔐 **Authentication & Access Control**:
   - Email/password sign-in backed by a signed, http-only session cookie.
@@ -241,7 +253,7 @@
   issues to people, create and update them, comment, or find them. See
   [Connecting Claude](#-connecting-claude-mcp).
 - ⚙️ **Project Settings**: a list of sections down the left: Details,
-  Components, Custom fields, Members, Roles, Visibility, Workflow and Webhooks.
+  Components, Labels, Custom fields, Members, Roles, Visibility, Workflow and Webhooks.
   Members and roles are tables edited in place. A section with unsaved changes
   shows a bar to save or discard them. `?section=` in the address opens a
   section directly. **System Settings** has the same layout: Users, Single
@@ -597,13 +609,14 @@ These need a read and write token:
 | `update_issue` | Change any of its fields. |
 | `update_issues` | Make the same change to up to 50 issues, such as moving them into a sprint. |
 | `add_comment`, `edit_comment` | Comment on an issue, or edit a comment of yours. |
+| `attach_image` | Attach a PNG, JPEG, GIF or WebP image to an issue: from a web address, or from a file through an upload link that works once within 10 minutes. |
 | `link_issues`, `unlink_issues` | Link two issues (blocks, relates to, duplicates), or remove the link. |
 | `log_work` | Log time you spent on an issue. |
 | `watch_issue` | Start or stop watching an issue. |
 | `create_sprint`, `update_sprint` | Plan a sprint, or change its name, goal or dates. |
 | `start_sprint`, `complete_sprint` | Start a sprint, or complete the active one. You choose where unfinished issues go. |
 | `create_version`, `update_version` | Plan a release, or change its name, description, dates or issues. Only unreleased versions take new issues. |
-| `release_version` | Mark it released. Unfinished issues stay, leave or move to another version, as you choose. |
+| `release_version` | Mark it released. Unfinished issues stay, leave or move to another version, as you choose. It can create the next version too. |
 | `mark_inbox_read` | Mark notifications as read. |
 
 Claude acts as the token's owner: it
@@ -611,6 +624,26 @@ has the same permissions, follows the project's workflow, and sends the same
 notifications and webhooks. It can't delete issues, comments, sprints or versions, or
 manage people and settings. Revoke the token to cut
 it off.
+
+To attach a file, Claude sends it with `curl` to the upload link, so it needs to
+be able to run commands and reach Tamam's address, as Claude Code can. The link
+uses the address Claude connected to. Images from a web address are downloaded
+by the Tamam server, which refuses addresses on a private network.
+
+## ⬆️ Upgrading to 0.50.0
+
+The database is updated on startup; there's nothing to run. Two things look
+different:
+
+- **Kanban boards hide issues done more than 14 days ago.** The board shows a
+  link to bring them back, and **Project Settings → Details** changes the number
+  of days or turns it off. Nothing is deleted.
+- **Highest priority issues have a row of their own on the board** while any of
+  them is unfinished.
+
+Files over 1 MB failed to upload before this version; now they work up to the
+25 MB the page promises. A reverse proxy may have a limit of its own: nginx
+needs `client_max_body_size 26m;`, since it also stops at 1 MB by default.
 
 ## ⬆️ Upgrading to 0.45.0
 

@@ -13,6 +13,7 @@ import {
 import { getCurrentUser } from "@/lib/auth/session";
 import { checkWebhookUrl } from "@/lib/webhookUrl";
 import { deliverWebhook } from "@/lib/webhookEvents";
+import { customFieldsIn } from "@/lib/tql/prepare";
 import { checkTql } from "@/lib/tql/unsupported";
 
 /**
@@ -36,6 +37,11 @@ async function requireWebhookAdminById(webhookId: string, options: { evenIfArchi
   if (!webhook) throw new AuthError("Webhook not found.", 404);
   await requireWebhookAdmin(webhook.projectId, options);
   return webhook;
+}
+
+/** A project's webhook can name its custom fields; an instance-wide one runs in every project, so any name goes. */
+async function checkFilter(tql: string, projectId: string | null) {
+  return checkTql(tql, projectId ? await customFieldsIn([projectId]) : undefined);
 }
 
 /** The signing secret never leaves the server; only its presence is reported. */
@@ -103,7 +109,7 @@ export async function createWebhook(data: {
     }
 
     if (jqlFilter && jqlFilter.trim()) {
-      const checked = checkTql(jqlFilter.trim());
+      const checked = await checkFilter(jqlFilter.trim(), projectId || null);
       if (!checked.ok) return { success: false, error: `Invalid TQL filter: ${checked.error}` };
     }
 
@@ -156,7 +162,8 @@ export async function updateWebhook(
     if (data.enabled !== undefined) updateData.enabled = data.enabled;
     if (data.jqlFilter !== undefined) {
       if (data.jqlFilter && data.jqlFilter.trim()) {
-        const checked = checkTql(data.jqlFilter.trim());
+        const webhook = await prisma.webhook.findUnique({ where: { id }, select: { projectId: true } });
+        const checked = await checkFilter(data.jqlFilter.trim(), webhook?.projectId ?? null);
         if (!checked.ok) return { success: false, error: `Invalid TQL filter: ${checked.error}` };
         updateData.jqlFilter = data.jqlFilter.trim();
       } else {

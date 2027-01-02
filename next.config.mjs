@@ -69,6 +69,9 @@ const nextConfig = {
   // Tamam never uses next/image. Leaving the optimizer on only exposes
   // /_next/image, which has had serious advisories of its own.
   images: { unoptimized: true },
+  // Uploads go through a server action, and Next refuses anything over 1 MB unless told otherwise.
+  // The 25 MB a file may be (MAX_ATTACHMENT_SIZE), and room for the form around it.
+  experimental: { serverActions: { bodySizeLimit: "26mb" } },
   async headers() {
     return [
       {

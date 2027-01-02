@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const dbFile = vi.hoisted(() => {
   const file = `${process.env.TMPDIR || "/tmp"}/tamam-mcp-${process.pid}-${Date.now()}.db`;
   process.env.DATABASE_URL = `file:${file}`;
+  process.env.TAMAM_DATA_DIR = `${file}-data`;
   return file;
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -24,6 +25,7 @@ import { POST } from "@/app/api/mcp/route";
 import prisma from "@/lib/db";
 import { runAsUser } from "@/lib/auth/actingUser";
 import { getCurrentUser } from "@/lib/auth/session";
+import { PUT } from "@/app/api/v1/uploads/[id]/route";
 import { createPersonalAccessToken } from "@/lib/actions/tokens";
 
 const ids: Record<string, string> = {};
@@ -116,7 +118,7 @@ beforeEach(async () => {
 afterAll(async () => {
   for (const client of clients) await client.close();
   await prisma.$disconnect();
-  for (const f of [dbFile, `${dbFile}-journal`]) fs.rmSync(f, { force: true });
+  for (const f of [dbFile, `${dbFile}-journal`, `${dbFile}-data`]) fs.rmSync(f, { recursive: true, force: true });
 });
 
 describe("MCP access", () => {
@@ -287,6 +289,7 @@ describe("MCP assigning", () => {
       ["update_version", { project: "APOLLO", version: "9.0", name: "9.1" }],
       ["release_version", { project: "APOLLO", version: "9.0" }],
       ["update_issues", { issues: ["APOLLO-2"], priority: "HIGH" }],
+      ["attach_image", { issue: "APOLLO-2" }],
       ["link_issues", { issue: "APOLLO-1", type: "blocks", other: "APOLLO-2" }],
       ["log_work", { issue: "APOLLO-2", time: "1h" }],
       ["create_sprint", { project: "APOLLO", name: "Mine" }],
@@ -299,6 +302,73 @@ describe("MCP assigning", () => {
       expect(JSON.stringify(res.data), tool).toContain("role does not allow");
     }
     expect(await prisma.issue.count({ where: { projectId: ids.apollo } })).toBe(3);
+  });
+});
+
+describe("MCP images", () => {
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const attachments = () => prisma.attachment.findMany({ where: { issue: { key: "APOLLO-2" } } });
+  const send = async (uploadUrl: string, body: Buffer) => {
+    const url = new URL(uploadUrl);
+    const id = url.pathname.split("/").pop()!;
+    const res = await PUT(new NextRequest(url, { method: "PUT", body: new Uint8Array(body) }), { params: Promise.resolve({ id }) });
+    return { status: res.status, data: await res.json() };
+  };
+
+  it("arrive as base64, and are recorded like any attachment", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const { data, isError } = await call(client, "attach_image", { issue: "APOLLO-2", data: PNG.toString("base64"), file_name: "login error" });
+    expect(isError).toBe(false);
+    const [saved] = await attachments();
+    expect(saved).toMatchObject({ fileName: "login error.png", mimeType: "image/png", size: PNG.length, uploadedById: ids.ada });
+    expect(data.attachment.markdown).toBe(`![login error.png](/api/v1/attachments/${saved.id})`);
+    expect(await prisma.activityLog.count({ where: { action: "ATTACHED", issue: { key: "APOLLO-2" } } })).toBe(1);
+  });
+
+  it("arrive from a file through a link that works once", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const { data } = await call(client, "attach_image", { issue: "APOLLO-2", file_name: "shot.png" });
+    expect(data).toMatchObject({ attached: false, next: expect.stringContaining(data.uploadUrl) });
+    expect(data.uploadUrl).toMatch(/^http:\/\/localhost\/api\/v1\/uploads\/[\w-]{32}$/);
+    expect(await attachments()).toHaveLength(0);
+
+    // A mistake doesn't use the link up.
+    expect(await send(data.uploadUrl, Buffer.from("<svg onload=alert(1)>"))).toMatchObject({ status: 400, data: { error: expect.stringContaining("PNG") } });
+    expect(await send(data.uploadUrl, PNG)).toMatchObject({ status: 201, data: { issue: "APOLLO-2", attachment: { fileName: "shot.png" } } });
+    expect((await send(data.uploadUrl, PNG)).status).toBe(404);
+    expect(await attachments()).toHaveLength(1);
+  });
+
+  it("can't be sent once the token is revoked, or the person may no longer add to the issue", async () => {
+    const client = await connect(await tokenFor("sam", true));
+    const link = async () => (await call(client, "attach_image", { issue: "APOLLO-2" })).data.uploadUrl as string;
+    const [first, second] = [await link(), await link()];
+    const member = { projectId_userId: { projectId: ids.apollo, userId: ids.sam } };
+    const { role } = await prisma.projectMember.findUniqueOrThrow({ where: member });
+    await prisma.projectMember.update({ where: member, data: { role: "VIEWER" } });
+    expect(await send(first, PNG)).toMatchObject({ status: 400, data: { error: expect.stringContaining("role does not allow") } });
+    await prisma.projectMember.update({ where: member, data: { role } });
+    await prisma.personalAccessToken.updateMany({ where: { userId: ids.sam }, data: { revokedAt: new Date() } });
+    expect((await send(second, PNG)).status).toBe(404);
+    expect(await attachments()).toHaveLength(0);
+  });
+
+  it("have to be images, from one place, and not from inside the network", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    for (const [args, error] of [
+      [{ data: Buffer.from("hello").toString("base64") }, "isn't a PNG"],
+      [{ data: "not base64!" }, "valid base64"],
+      [{ data: "aGk=", url: "https://example.com/a.png" }, "not both"],
+      [{ url: "http://127.0.0.1:1/a.png" }, "private network"],
+      [{ url: "http://[::ffff:127.0.0.1]:1/a.png" }, "private network"],
+      [{ url: "file:///etc/passwd" }, "https://"],
+    ] as const) {
+      const res = await call(client, "attach_image", { issue: "APOLLO-2", ...args });
+      expect(res.isError, error).toBe(true);
+      expect(res.data.error).toContain(error);
+    }
+    expect((await call(client, "attach_image", { issue: "SECRET-1" })).isError).toBe(true);
+    expect(await attachments()).toHaveLength(0);
   });
 });
 
@@ -486,9 +556,14 @@ describe("MCP versions", () => {
     const { data } = await release({ version: "1.0", move_unfinished_to: "1.1", release_date: "2027-01-05" });
     expect(data).toMatchObject({ name: "1.0", status: "RELEASED", releaseDate: "2027-01-05", unfinishedIssues: ["APOLLO-1"] });
     expect([await versionOf("APOLLO-1"), await versionOf("APOLLO-3")]).toEqual(["1.1", "1.0"]);
+
+    expect((await release({ version: "1.1", unfinished: "keep", next_version: "1.0" })).data.error).toContain("already a version");
+    const next = await release({ version: "1.1", move_unfinished_to: "1.2", next_version: "1.2" });
+    expect(next.data).toMatchObject({ name: "1.1", status: "RELEASED", nextVersion: { name: "1.2", status: "UNRELEASED" } });
+    expect(await versionOf("APOLLO-1")).toBe("1.2");
     expect((await release({ version: "1.0" })).data.error).toContain('No unreleased version "1.0"');
 
-    expect((await release({ version: "1.1", unfinished: "remove" })).data.status).toBe("RELEASED");
+    expect((await release({ version: "1.2", unfinished: "remove" })).data.status).toBe("RELEASED");
     expect(await versionOf("APOLLO-1")).toBeNull();
   });
 });

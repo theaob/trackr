@@ -11,6 +11,8 @@ import { Tooltip } from "@/components/ui/Popover";
 interface KanbanColumnProps {
   id: IssueStatus;
   droppableId?: string;
+  /** Cards only move between columns of the same type. */
+  dropType?: string;
   title: string;
   color?: string | null;
   issues: Issue[];
@@ -69,6 +71,7 @@ export function ColumnTitle({ title, color }: { title: string; color?: string | 
 export default function KanbanColumn({
   id,
   droppableId,
+  dropType,
   title,
   color,
   issues,
@@ -97,7 +100,7 @@ export default function KanbanColumn({
         </div>
       )}
 
-      <Droppable droppableId={droppableId || id}>
+      <Droppable droppableId={droppableId || id} type={dropType}>
         {(provided, snapshot) => (
           <div
             ref={provided.innerRef}

@@ -11,7 +11,8 @@ import {
   requireProjectPermission,
   toActionError,
 } from "@/lib/auth/guards";
-import { isBlankFieldValue } from "@/lib/customFieldValues";
+import { isBlankFieldValue, numberValueOf } from "@/lib/customFieldValues";
+import { fillNumberValues } from "@/lib/customFieldNumbers";
 
 export async function getProjectCustomFields(projectId: string) {
   try {
@@ -105,6 +106,7 @@ export async function updateCustomField(
         ...(data.required !== undefined && { required: data.required }),
       },
     });
+    if (data.type === "NUMBER" && existing.type !== "NUMBER") await fillNumberValues();
 
     try {
       revalidatePath(`/projects/${existing.project.key}/settings`);
@@ -182,11 +184,12 @@ export async function setIssueCustomFieldValue(
           customFieldId,
         },
       },
-      update: { value: trimmed },
+      update: { value: trimmed, numberValue: numberValueOf(trimmed) },
       create: {
         issueId,
         customFieldId,
         value: trimmed,
+        numberValue: numberValueOf(trimmed),
       },
       include: { customField: true },
     });

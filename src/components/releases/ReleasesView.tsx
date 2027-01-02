@@ -483,8 +483,10 @@ export default function ReleasesView({ project, initialVersions }: ReleasesViewP
           otherVersions={versions}
           isOpen={Boolean(releasingVersion)}
           onClose={() => setReleasingVersion(null)}
-          onReleased={(updated) => {
+          onReleased={(updated, next) => {
             handleVersionSaved(updated);
+            if (next) handleVersionSaved(next);
+            showToast({ title: next ? `${updated.name} released, ${next.name} created` : `${updated.name} released`, tone: "success" });
             setReleasingVersion(null);
           }}
         />

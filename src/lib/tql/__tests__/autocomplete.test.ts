@@ -27,6 +27,29 @@ describe("TQL Autocomplete Engine", () => {
     expect(fieldLabels).toContain("priority");
   });
 
+  describe("custom fields", () => {
+    const withFields: TQLAutocompleteContext = {
+      customFields: [
+        { name: "Customer", type: "TEXT", options: [] },
+        { name: "Target [EU]", type: "SELECT", options: ["Berlin", 'The "Hub"'] },
+        { name: "Budget", type: "NUMBER", options: [] },
+      ],
+    };
+    const labels = (query: string) => getTQLCompletions(query, query.length, withFields).map((c) => c.label);
+
+    it("are offered among the fields, and while their name is typed", () => {
+      expect(labels("type = Bug AND ")).toEqual(expect.arrayContaining(["status", "cf[Customer]", 'cf["Target [EU]"]']));
+      expect(labels("cust")).toContain("cf[Customer]");
+      expect(labels("type = Bug AND cf[bu")).toEqual(["cf[Budget]"]);
+    });
+
+    it("get the operators and values their type takes", () => {
+      expect(labels("cf[Customer] ")).toContain("~");
+      expect(labels("cf[Budget] ")).toEqual(expect.arrayContaining([">=", "is EMPTY"]));
+      expect(labels('cf["Target [EU]"] = ')).toEqual(['"Berlin"', '"The \\"Hub\\""']);
+    });
+  });
+
   it("suggests operators after a field name", () => {
     const query = "status ";
     const completions = getTQLCompletions(query, query.length, context);

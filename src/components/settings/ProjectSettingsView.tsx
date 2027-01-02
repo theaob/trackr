@@ -38,6 +38,8 @@ import ProjectAccessTab from "./ProjectAccessTab";
 import WorkflowSettingsTab from "./WorkflowSettingsTab";
 import UserAvatar from "@/components/common/UserAvatar";
 import SaveBar from "./SaveBar";
+import LabelsSettings, { type LabelUsage } from "./LabelsSettings";
+import { Select } from "@/components/ui/Select";
 import { ArchiveProject } from "@/components/projects/ProjectArchive";
 import { activeUsers } from "@/lib/people";
 import { Field, Input, Textarea } from "@/components/ui/Field";
@@ -46,10 +48,8 @@ import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { cn } from "@/components/ui/cn";
 import { checkTql } from "@/lib/tql/unsupported";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
-import {
-  CustomFieldIcon,
-  parseFieldOptions,
-} from "@/components/common/CustomFieldRenderer";
+import { CustomFieldIcon } from "@/components/common/CustomFieldRenderer";
+import { parseFieldOptions } from "@/lib/customFieldValues";
 import { Tooltip } from "@/components/ui/Popover";
 
 interface ProjectSettingsViewProps {
@@ -62,11 +62,12 @@ interface ProjectSettingsViewProps {
   initialWorkflowStatuses?: WorkflowStatus[];
   initialWorkflowTransitions?: WorkflowTransition[];
   initialComponents?: Component[];
+  initialLabels?: LabelUsage[];
   /** The section to open, from ?section= in the address. */
   initialSection?: string;
 }
 
-export type SettingsSection = "general" | "components" | "fields" | "members" | "roles" | "visibility" | "workflow" | "webhooks";
+export type SettingsSection = "general" | "components" | "labels" | "fields" | "members" | "roles" | "visibility" | "workflow" | "webhooks";
 
 const SECTION_GROUPS: { label: string; sections: { id: SettingsSection; label: string }[] }[] = [
   {
@@ -74,6 +75,7 @@ const SECTION_GROUPS: { label: string; sections: { id: SettingsSection; label: s
     sections: [
       { id: "general", label: "Details" },
       { id: "components", label: "Components" },
+      { id: "labels", label: "Labels" },
       { id: "fields", label: "Custom fields" },
     ],
   },
@@ -90,6 +92,9 @@ const SECTION_GROUPS: { label: string; sections: { id: SettingsSection; label: s
 ];
 const SECTION_IDS = SECTION_GROUPS.flatMap((g) => g.sections.map((x) => x.id));
 
+/** How long a done issue can stay on a Kanban board. */
+const DONE_DAYS = [1, 3, 7, 14, 30, 90];
+
 export default function ProjectSettingsView({
   project,
   users,
@@ -100,6 +105,7 @@ export default function ProjectSettingsView({
   initialWorkflowStatuses = [],
   initialWorkflowTransitions = [],
   initialComponents = [],
+  initialLabels = [],
   initialSection,
 }: ProjectSettingsViewProps) {
   const [section, setSectionState] = useState<SettingsSection>(
@@ -123,6 +129,7 @@ export default function ProjectSettingsView({
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description || "");
   const [boardType, setBoardType] = useState<BoardType>(project.boardType || "SCRUM");
+  const [hideDoneAfterDays, setHideDoneAfterDays] = useState<number | null>(project.hideDoneAfterDays ?? null);
   const [allowAnonymousViewers, setAllowAnonymousViewers] = useState(
     !!project.allowAnonymousViewers
   );
@@ -130,11 +137,16 @@ export default function ProjectSettingsView({
     name: project.name,
     description: project.description || "",
     boardType: (project.boardType || "SCRUM") as BoardType,
+    hideDoneAfterDays: project.hideDoneAfterDays ?? null,
     allowAnonymousViewers: !!project.allowAnonymousViewers,
   });
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const generalDirty = name !== saved.name || description !== saved.description || boardType !== saved.boardType;
+  const generalDirty =
+    name !== saved.name ||
+    description !== saved.description ||
+    boardType !== saved.boardType ||
+    hideDoneAfterDays !== saved.hideDoneAfterDays;
   const visibilityDirty = allowAnonymousViewers !== saved.allowAnonymousViewers;
 
   // Custom Fields State
@@ -144,6 +156,7 @@ export default function ProjectSettingsView({
 
   // Components State
   const [components, setComponents] = useState<Component[]>(initialComponents);
+  const [labels, setLabels] = useState<LabelUsage[]>(initialLabels);
   const [isCreateComponentOpen, setIsCreateComponentOpen] = useState(false);
   const [deletingComponentId, setDeletingComponentId] = useState<string | null>(null);
 
@@ -167,7 +180,7 @@ export default function ProjectSettingsView({
     setSaveError(null);
     const next =
       part === "general"
-        ? { ...saved, name: name.trim(), description: description.trim(), boardType }
+        ? { ...saved, name: name.trim(), description: description.trim(), boardType, hideDoneAfterDays }
         : { ...saved, allowAnonymousViewers };
     const res = await updateProject(project.id, next);
     setIsSaving(false);
@@ -186,6 +199,7 @@ export default function ProjectSettingsView({
     setName(saved.name);
     setDescription(saved.description);
     setBoardType(saved.boardType);
+    setHideDoneAfterDays(saved.hideDoneAfterDays);
     setAllowAnonymousViewers(saved.allowAnonymousViewers);
     setSaveError(null);
   };
@@ -296,6 +310,7 @@ export default function ProjectSettingsView({
 
   const SECTION_COUNTS: Partial<Record<SettingsSection, number>> = {
     components: components.length,
+    labels: labels.length,
     fields: customFields.length,
     members: members.length,
     workflow: initialWorkflowStatuses.length,
@@ -438,6 +453,21 @@ export default function ProjectSettingsView({
               ))}
             </div>
           </fieldset>
+          {boardType === "KANBAN" && (
+            <Field label="Hide done issues" hint="So the board shows what's current. Hidden issues are a click away on the board, and always on the Issues page." className="max-w-xl">
+              <Select
+                value={String(hideDoneAfterDays ?? "never")}
+                onChange={(v) => setHideDoneAfterDays(v === "never" ? null : Number(v))}
+                disabled={!permissions.canManageProject}
+                options={[
+                  ...[...new Set([...DONE_DAYS, ...(saved.hideDoneAfterDays ? [saved.hideDoneAfterDays] : [])])]
+                    .sort((a, b) => a - b)
+                    .map((days) => ({ value: String(days), label: days === 1 ? "After 1 day" : `After ${days} days` })),
+                  { value: "never", label: "Never" },
+                ]}
+              />
+            </Field>
+          )}
           <SaveBar dirty={generalDirty} saving={isSaving} form="settings-general" onDiscard={discard} />
         </form>
       )}
@@ -703,6 +733,10 @@ export default function ProjectSettingsView({
         </div>
       )}
 
+      {section === "labels" && (
+        <LabelsSettings projectKey={project.key} labels={labels} onChange={setLabels} canManage={permissions.canManageProject} />
+      )}
+
       {/* Tab 3: Webhooks */}
       {section === "webhooks" && (
         <div className=" space-y-4">
@@ -782,7 +816,7 @@ export default function ProjectSettingsView({
                                 </span>
                               </Tooltip>
                             )}
-                            {wh.jqlFilter && !checkTql(wh.jqlFilter).ok && (
+                            {wh.jqlFilter && !checkTql(wh.jqlFilter, wh.projectId ? customFields.map((f) => ({ ...f, options: parseFieldOptions(f.options) })) : undefined).ok && (
                               <span className="text-[11px] font-normal text-danger">
                                 This filter isn&apos;t understood, so issue events aren&apos;t sent. Delete this webhook and add it again with a working filter.
                               </span>

@@ -428,6 +428,11 @@ export async function projectIdForAttachment(attachmentId: string): Promise<stri
   return projectIdOf(attachment?.issue ?? null, "Attachment");
 }
 
+export async function projectIdForLabel(labelId: string): Promise<string> {
+  const label = await prisma.label.findUnique({ where: { id: labelId }, select: { projectId: true } });
+  return projectIdOf(label, "Label");
+}
+
 export async function projectIdForComponent(componentId: string): Promise<string> {
   const component = await prisma.component.findUnique({
     where: { id: componentId },

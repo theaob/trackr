@@ -4,18 +4,23 @@ import { todayKey } from "@/lib/calendarDate";
 import React, { useState } from "react";
 import { Version } from "@/types";
 import { releaseVersion } from "@/lib/actions/versions";
+import { nextVersionName } from "@/lib/versionRules";
 import { Rocket, AlertTriangle } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Field, Input } from "@/components/ui/Field";
 import { Select } from "@/components/ui/Select";
 
+/** The version this dialog is about to create, as a place to move issues. */
+const NEXT = "@next";
+
 interface ReleaseVersionModalProps {
   version: Version;
   otherVersions: Version[];
   isOpen: boolean;
   onClose: () => void;
-  onReleased: (updatedVersion: Version) => void;
+  /** With the version made for the work that comes next, when that was asked for. */
+  onReleased: (updatedVersion: Version, nextVersion: Version | null) => void;
 }
 
 export default function ReleaseVersionModal({
@@ -36,12 +41,18 @@ export default function ReleaseVersionModal({
     (v) => v.id !== version.id && v.status === "UNRELEASED"
   );
 
-  const [moveAction, setMoveAction] = useState<"move" | "ignore" | "clear">(
-    availableTargetVersions.length > 0 ? "move" : "ignore"
-  );
-  const [targetVersionId, setTargetVersionId] = useState<string>(
-    availableTargetVersions.length > 0 ? availableTargetVersions[0].id : ""
-  );
+  // Offered from the start when nothing else is planned yet.
+  const [nextName, setNextName] = useState(() => nextVersionName(version.name, otherVersions.map((v) => v.name)));
+  const [createNext, setCreateNext] = useState(availableTargetVersions.length === 0 && nextName !== "");
+
+  const targets = [
+    ...(createNext ? [{ value: NEXT, label: `${nextName.trim() || "The next version"} (new)` }] : []),
+    ...availableTargetVersions.map((v) => ({ value: v.id, label: v.name })),
+  ];
+  const [chosenAction, setMoveAction] = useState<"move" | "ignore" | "clear">("move");
+  const [chosenTarget, setTargetVersionId] = useState<string | null>(null);
+  const moveAction = chosenAction === "move" && targets.length === 0 ? "ignore" : chosenAction;
+  const targetVersionId = targets.find((t) => t.value === chosenTarget)?.value ?? targets[0]?.value ?? "";
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,13 +61,17 @@ export default function ReleaseVersionModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createNext && !nextName.trim()) {
+      setError("Give the next version a name, or don't create it.");
+      return;
+    }
     setIsSubmitting(true);
     setError(null);
 
     try {
       let moveUnresolvedToVersionId: string | null | undefined = undefined;
       if (unresolvedCount > 0) {
-        if (moveAction === "move") {
+        if (moveAction === "move" && targetVersionId !== NEXT) {
           moveUnresolvedToVersionId = targetVersionId || null;
         } else if (moveAction === "clear") {
           moveUnresolvedToVersionId = null;
@@ -66,10 +81,12 @@ export default function ReleaseVersionModal({
       const res = await releaseVersion(version.id, {
         releaseDate,
         moveUnresolvedToVersionId,
+        nextVersionName: createNext ? nextName.trim() : undefined,
+        moveUnresolvedToNext: unresolvedCount > 0 && moveAction === "move" && targetVersionId === NEXT,
       });
 
       if (res.success) {
-        onReleased(res.version as unknown as Version);
+        onReleased(res.version as unknown as Version, res.nextVersion as unknown as Version | null);
         onClose();
       } else {
         setError(res.error || "Failed to release version");
@@ -107,6 +124,24 @@ export default function ReleaseVersionModal({
             <Input type="date" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} />
           </Field>
 
+          <div className="space-y-2">
+            <label className="flex items-center gap-2 text-[13px] text-ink">
+              <input
+                type="checkbox"
+                checked={createNext}
+                onChange={(e) => {
+                  setCreateNext(e.target.checked);
+                  if (e.target.checked) setTargetVersionId(NEXT);
+                }}
+                className="h-4 w-4 accent-[rgb(var(--color-accent))]"
+              />
+              Create the next version
+            </label>
+            {createNext && (
+              <Input aria-label="Name of the next version" value={nextName} onChange={(e) => setNextName(e.target.value)} placeholder="Such as 1.1" />
+            )}
+          </div>
+
           {unresolvedCount > 0 ? (
             <fieldset className="space-y-2 rounded-control border border-warning/40 bg-warning-soft p-3 text-[13px] text-ink">
               <legend className="sr-only">Unresolved issues</legend>
@@ -117,7 +152,7 @@ export default function ReleaseVersionModal({
                   {unresolvedCount === 1 ? "it" : "them"}?
                 </span>
               </p>
-              {availableTargetVersions.length > 0 && (
+              {targets.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="moveAction" checked={moveAction === "move"} onChange={() => setMoveAction("move")} className={radio} />
@@ -131,7 +166,7 @@ export default function ReleaseVersionModal({
                       setTargetVersionId(v);
                       setMoveAction("move");
                     }}
-                    options={availableTargetVersions.map((v) => ({ value: v.id, label: v.name }))}
+                    options={targets}
                   />
                 </div>
               )}

@@ -69,7 +69,7 @@ export default function TQLQueryBar({
   const handleApplySuggestion = (suggestion: TQLSuggestion) => {
     // Find where the current word started
     const textBefore = query.slice(0, cursorPos);
-    const lastWordMatch = textBefore.match(/([a-zA-Z0-9_\-\[\]"]+)$/);
+    const lastWordMatch = textBefore.match(/((?:cf|customfield)\[[^\]]*\]?|[a-zA-Z0-9_\-\[\]"]+)$/i);
     const replaceStart = lastWordMatch ? cursorPos - lastWordMatch[1].length : cursorPos;
     const textAfter = query.slice(cursorPos);
 
@@ -140,6 +140,7 @@ export default function TQLQueryBar({
     { q: "assignee = currentUser() AND statusCategory != Done", desc: "My open issues, across projects" },
     { q: "assignee is EMPTY AND sprint in openSprints()", desc: "Unassigned work in active sprints" },
     { q: "created >= -7d ORDER BY created DESC", desc: "Created in the last 7 days, newest first" },
+    { q: 'cf[Customer] = "Acme"', desc: "A custom field, by its name in square brackets" },
     { q: 'summary ~ "memory leak" OR description ~ "crash"', desc: "A phrase in titles or descriptions" },
   ];
 
@@ -292,7 +293,7 @@ export default function TQLQueryBar({
               <h3 className="mb-1 text-[13px] font-semibold text-ink">Fields</h3>
               <p className="font-mono leading-5">
                 project, type, status, statusCategory, priority, assignee, reporter, sprint, fixVersion, labels, component, created, updated,
-                dueDate, storyPoints, summary, text
+                dueDate, storyPoints, summary, text, cf[custom field]
               </p>
             </div>
             <div>

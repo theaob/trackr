@@ -32,6 +32,15 @@ async function setVersionOf(where: Prisma.IssueWhereInput, versionId: string | n
   });
 }
 
+/** A version with its issue counts, as the Releases page shows it. */
+async function versionWithStats(id: string) {
+  const version = await prisma.version.findUniqueOrThrow({
+    where: { id },
+    include: { issues: { select: { id: true, status: true, storyPoints: true } } },
+  });
+  return computeVersionStats(version, await getStatusCategoryMap(version.projectId));
+}
+
 /** Why these issues can't go in the version, or null when they can. Ones already in it are fine. */
 async function addingIssuesError(version: { id: string; name: string; status: string }, issueIds: string[]) {
   const closed = closedVersionError(version);
@@ -135,25 +144,7 @@ export async function createVersion(data: {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
     });
 
-    const categoryByStatus = await getStatusCategoryMap(data.projectId);
-    const versionWithIssues = await prisma.version.findUnique({
-      where: { id: version.id },
-      include: {
-        issues: {
-          select: {
-            id: true,
-            status: true,
-            storyPoints: true,
-          },
-        },
-      },
-    });
-
-    const formatted = versionWithIssues
-      ? computeVersionStats(versionWithIssues, categoryByStatus)
-      : version;
-
-    return { success: true as const, version: formatted };
+    return { success: true as const, version: await versionWithStats(version.id) };
   } catch (error) {
     return toActionError(error, "Failed to create version");
   }
@@ -422,7 +413,12 @@ export async function releaseVersion(
   id: string,
   data: {
     releaseDate?: string | Date | null;
+    /** Where unfinished issues go: another version, none (null), or nowhere (left out). */
     moveUnresolvedToVersionId?: string | null;
+    /** Create this version as well, for the work that comes next. */
+    nextVersionName?: string;
+    /** Move unfinished issues to that new version. */
+    moveUnresolvedToNext?: boolean;
   }
 ) {
   try {
@@ -449,10 +445,24 @@ export async function releaseVersion(
 
     const releaseDate = data.releaseDate ? new Date(data.releaseDate) : new Date();
 
+    let nextVersionId: string | null = null;
+    const nextName = data.nextVersionName?.trim();
+    if (nextName) {
+      const names = await prisma.version.findMany({ where: { projectId }, select: { name: true } });
+      const taken = names.find((v) => v.name.trim().toLowerCase() === nextName.toLowerCase());
+      if (taken) return { success: false as const, error: `There's already a version called "${taken.name}".` };
+      const created = await createVersion({ projectId, name: nextName });
+      if (!created.success) return created;
+      nextVersionId = created.version.id;
+    } else if (data.moveUnresolvedToNext) {
+      return { success: false as const, error: "The next version needs a name." };
+    }
+
     // Move unresolved issues if specified
-    if (data.moveUnresolvedToVersionId !== undefined) {
+    const moveTo = data.moveUnresolvedToNext ? nextVersionId : data.moveUnresolvedToVersionId;
+    if (moveTo !== undefined) {
       const doneNames = await getDoneStatusNames(projectId);
-      await setVersionOf({ versionId: id, status: { notIn: doneNames } }, data.moveUnresolvedToVersionId || null, user.id);
+      await setVersionOf({ versionId: id, status: { notIn: doneNames } }, moveTo || null, user.id);
     }
 
     const updated = await prisma.version.update({
@@ -470,7 +480,8 @@ export async function releaseVersion(
     triggerWebhooks("version:released", updated, existing.projectId, {
       actor: { id: user.id, name: user.name, email: user.email, avatarUrl: user.avatarUrl },
     });
-    return { success: true as const, version: updated };
+    const [version, nextVersion] = await Promise.all([versionWithStats(id), nextVersionId ? versionWithStats(nextVersionId) : null]);
+    return { success: true as const, version, nextVersion };
   } catch (error) {
     return toActionError(error, "Failed to release version");
   }

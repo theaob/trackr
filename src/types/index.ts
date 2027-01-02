@@ -328,6 +328,8 @@ export interface Project {
   key: string;
   description: string | null;
   boardType: BoardType;
+  /** Days a done issue stays on a Kanban board; null keeps it there. */
+  hideDoneAfterDays?: number | null;
   /** When true, visitors with no session get read-only access. */
   allowAnonymousViewers?: boolean;
   /** Set while the project is archived, and so read-only. */

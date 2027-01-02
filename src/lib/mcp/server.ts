@@ -21,6 +21,7 @@ import { describeIssueLink } from "@/lib/issueLinks";
 import { issueHref } from "@/lib/issueUrls";
 import { checkTql } from "@/lib/tql/unsupported";
 import { getDoneStatusNames, getWorkflowStatuses } from "@/lib/workflow";
+import { registerImageWrites } from "./imageTools";
 import { registerIssueWrites } from "./issueTools";
 import { ToolError, findIssue, findProject, projectPeople } from "./lookup";
 import { CHANGES, MAX_LISTED, READ_ONLY, guarded, issueKey, openVersions, projectKey, reply, unwrap } from "./shared";
@@ -36,13 +37,17 @@ import { registerVersionReads, registerVersionWrites } from "./versionTools";
  * comment, sprint or version, or that manages people and settings.
  */
 
-const TQL_HELP = `TQL is JQL-like. Fields: project, key, type, status, priority, assignee, reporter, sprint, version, parent, label, component, statusCategory (todo, in_progress or done: works across projects), storyPoints, created, updated, dueDate, summary, description, text.
-Operators: = != IN, NOT IN, < <= > >= (priority, points, dates), ~ (contains; summary, description, text), IS EMPTY, IS NOT EMPTY; combine with AND, OR, NOT and parentheses, then ORDER BY.
+const TQL_HELP = `TQL is JQL-like. Fields: project, key, type, status, priority, assignee, reporter, sprint, version, parent, label, component, statusCategory (todo, in_progress or done: works across projects), storyPoints, created, updated, dueDate, summary, description, text. A custom field is cf[Its name], such as cf[Customer] = "Acme"; get_project lists them.
+Operators: = != IN, NOT IN, < <= > >= (priority, points, dates), ~ (contains; summary, description, text, text custom fields), IS EMPTY, IS NOT EMPTY; combine with AND, OR, NOT and parentheses, then ORDER BY.
 Functions: currentUser(), openSprints(), unreleasedVersions(). Relative dates: "-7d".
 Status names are per project and case-sensitive; get_project lists them. != also leaves out issues where the field is empty.
 Example: project = APOLLO AND assignee IS EMPTY AND status NOT IN ("DONE") ORDER BY priority DESC`;
 
-export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer {
+export function buildMcpServer(
+  user: SessionUser,
+  /** The access token the client signed in with, and the address it reached Tamam at. */
+  { canWrite, tokenId, origin }: { canWrite: boolean; tokenId: string; origin: string }
+): McpServer {
   const server = new McpServer(
     { name: "tamam", title: "Tamam", version: packageJson.version },
     {
@@ -341,6 +346,7 @@ export function buildMcpServer(user: SessionUser, canWrite: boolean): McpServer 
   if (!canWrite) return server;
 
   registerIssueWrites(server, user);
+  registerImageWrites(server, user, { origin, tokenId });
   registerSprintWrites(server, user);
   registerVersionWrites(server, user);
 

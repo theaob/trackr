@@ -4,7 +4,10 @@ import { getPaginatedIssues } from "@/lib/actions/issues";
 import { getProjectSprints } from "@/lib/actions/sprints";
 import { getProjectVersions } from "@/lib/actions/versions";
 import { getProjectWorkflow } from "@/lib/actions/workflows";
+import { getProjectCustomFields } from "@/lib/actions/customFields";
 import { getProjectLabels } from "@/lib/actions/labels";
+import { parseFieldOptions } from "@/lib/customFieldValues";
+import type { CustomFieldType } from "@/types";
 import IssuesListView from "@/components/issues/IssuesListView";
 import { denyPageAccess } from "@/lib/auth/page";
 import { redirect } from "next/navigation";
@@ -35,7 +38,7 @@ export default async function IssuesPage({ params, searchParams }: PageProps) {
   const startTql = fromUrl?.ok ? queryToTQL(fromUrl.query) : queryToTQL(viewQuery(view, project.key));
   const startProjectKey = fromUrl?.ok ? fromUrl.query.filters.projectKey : project.key;
 
-  const [allProjects, paginatedData, users, sprints, versions, workflow, labels] = await Promise.all([
+  const [allProjects, paginatedData, users, sprints, versions, workflow, labels, customFields] = await Promise.all([
     getProjects(),
     getPaginatedIssues({
       projectId: startProjectKey === project.key ? project.id : "ALL",
@@ -48,6 +51,7 @@ export default async function IssuesPage({ params, searchParams }: PageProps) {
     getProjectVersions(project.id),
     getProjectWorkflow(project.id),
     getProjectLabels(project.id),
+    getProjectCustomFields(project.id),
   ]);
 
   return (
@@ -65,6 +69,7 @@ export default async function IssuesPage({ params, searchParams }: PageProps) {
         versions={versions as any}
         statuses={workflow.statuses as any}
         labels={labels as any}
+        customFields={customFields.map((f) => ({ name: f.name, type: f.type as CustomFieldType, options: parseFieldOptions(f.options) }))}
         initialFilterMode={query.mode === "tql" ? "tql" : "basic"}
         initialTqlQuery={query.tql || ""}
         initialViewId={query.view}

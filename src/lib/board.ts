@@ -51,6 +51,17 @@ export function sprintTimeLeft(endDate: string | Date | null | undefined, now: D
   return days === -1 ? "1 day over" : `${-days} days over`;
 }
 
+/**
+ * The rows of an ungrouped board. Highest priority issues get one of their
+ * own, above the rest, for as long as any of them is unfinished.
+ */
+export const EXPEDITE_LANE = "EXPEDITE";
+export const MAIN_LANE = "ALL";
+
+export function needsExpediteRow(issues: { priority: string; status: string }[], doneStatusNames: string[]): boolean {
+  return issues.some((i) => i.priority === "HIGHEST" && !doneStatusNames.includes(i.status));
+}
+
 export type WipState = "none" | "under" | "at" | "over";
 
 /** How full a column is against its WIP limit: amber at the limit, red over it. */

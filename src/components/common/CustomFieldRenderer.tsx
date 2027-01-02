@@ -5,6 +5,7 @@ import React from "react";
 import { CustomField, CustomFieldType } from "@/types";
 import { ExternalLink, Check, Calendar, Hash, Type, List, CheckSquare, Link as LinkIcon } from "lucide-react";
 import { Select } from "@/components/ui/Select";
+import { parseFieldOptions } from "@/lib/customFieldValues";
 
 interface CustomFieldRendererProps {
   field: CustomField;
@@ -12,15 +13,6 @@ interface CustomFieldRendererProps {
   onChange?: (val: string) => void;
   readOnly?: boolean;
   compact?: boolean;
-}
-
-export function parseFieldOptions(optionsStr: string | null | undefined): string[] {
-  if (!optionsStr) return [];
-  try {
-    const parsed = JSON.parse(optionsStr);
-    if (Array.isArray(parsed)) return parsed;
-  } catch {}
-  return optionsStr.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 export function CustomFieldIcon({ type, className = "w-3.5 h-3.5" }: { type: CustomFieldType; className?: string }) {
