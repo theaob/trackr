@@ -53,7 +53,7 @@ export function KeyboardShortcutsProvider({ children }: { children: React.ReactN
 
   // The ⌘K panel. There's nothing to search before signing in or during setup.
   const [spotlight, setSpotlight] = useState<{ canCreateIssue: boolean } | null>(null);
-  const spotlightAvailable = !pathname?.startsWith("/login") && !pathname?.startsWith("/setup");
+  const spotlightAvailable = !["/login", "/setup", "/invite/", "/reset-password/"].some((path) => pathname?.startsWith(path));
   const openSpotlight = useCallback(() => {
     if (!spotlightAvailable) return;
     setIsShortcutsModalOpen(false);

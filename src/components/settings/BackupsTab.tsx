@@ -91,7 +91,7 @@ export default function BackupsTab() {
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
         <span>
           Backups are saved next to Tamam&rsquo;s own data, so a broken disk takes both: download one regularly and keep it somewhere else. A backup holds
-          everything, including password hashes and webhook secrets, so keep it private.
+          everything, including password hashes, webhook secrets and the mail server&rsquo;s password, so keep it private.
         </span>
       </p>
 

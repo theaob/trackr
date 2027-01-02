@@ -122,7 +122,7 @@ describe("log retention (AUDIT-28)", () => {
       ],
     });
 
-    await notifyUsers(projectId, [userId], { title: "fresh", message: "m", link: "/" });
+    await notifyUsers(projectId, [userId], { kind: "status", title: "fresh", message: "m", link: "/" });
 
     const titles = (await prisma.notification.findMany({ where: { userId } })).map((n) => n.title).sort();
     expect(titles).toEqual(["fresh", "read, recent", "unread, old"]);

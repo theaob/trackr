@@ -6,15 +6,17 @@ import SsoSettingsTab from "./SsoSettingsTab";
 import SystemInfoTab from "./SystemInfoTab";
 import UsersSettingsTab from "./UsersSettingsTab";
 import BackupsTab from "./BackupsTab";
+import EmailSettingsTab from "./EmailSettingsTab";
 import { ShieldCheck, Package, GitCommit, FolderGit2 } from "lucide-react";
 import { cn } from "@/components/ui/cn";
 import { SystemInfo } from "@/lib/systemUtils";
 import { getSystemInfo } from "@/lib/actions/system";
 
-type SystemSection = "users" | "sso" | "backups" | "info";
+type SystemSection = "users" | "sso" | "email" | "backups" | "info";
 const SECTIONS: { id: SystemSection; label: string; description: string }[] = [
   { id: "users", label: "Users", description: "Everyone with an account, and who administers this install." },
   { id: "sso", label: "Single sign-on", description: "Let people sign in with your identity provider." },
+  { id: "email", label: "Email", description: "The mail server for invitations, password resets and notifications." },
   { id: "backups", label: "Backups", description: "Copies of the database and every uploaded file." },
   { id: "info", label: "About this install", description: "Version, build and where the data lives." },
 ];
@@ -121,6 +123,7 @@ export default function GeneralSettingsView({
             </div>
             {activeTab === "sso" && <SsoSettingsTab />}
             {activeTab === "users" && <UsersSettingsTab />}
+            {activeTab === "email" && <EmailSettingsTab />}
             {activeTab === "backups" && <BackupsTab />}
             {activeTab === "info" && systemInfo && <SystemInfoTab systemInfo={systemInfo} />}
           </div>

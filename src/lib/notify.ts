@@ -1,5 +1,6 @@
 import { issueHref } from "@/lib/issueUrls";
 import prisma from "@/lib/db";
+import { createNotifications, type NotificationKind } from "@/lib/emailNotifications";
 import { prettifyStatusName } from "@/lib/workflowDisplay";
 
 /**
@@ -10,6 +11,8 @@ import { prettifyStatusName } from "@/lib/workflowDisplay";
  */
 
 export interface NotificationContent {
+  /** Which of someone's email settings covers it. */
+  kind: NotificationKind;
   title: string;
   message: string;
   link: string;
@@ -79,9 +82,8 @@ export async function notifyUsers(
   );
   const userIds = await withProjectAccess(projectId, candidates);
   if (userIds.length > 0) {
-    await prisma.notification.createMany({
-      data: userIds.map((userId) => ({ userId, ...content })),
-    });
+    const { kind, ...text } = content;
+    await createNotifications(kind, userIds.map((userId) => ({ userId, ...text })));
     await pruneNotifications(userIds);
   }
   return userIds;
@@ -91,9 +93,7 @@ export async function notifyUsers(
 export async function notifyWatchers(
   issueId: string,
   exclude: MaybeId[],
-  title: string,
-  message: string,
-  link: string
+  content: NotificationContent
 ) {
   const issue = await prisma.issue.findUnique({
     where: { id: issueId },
@@ -103,7 +103,7 @@ export async function notifyWatchers(
   await notifyUsers(
     issue.projectId,
     issue.watchers.map((w) => w.userId),
-    { title, message, link },
+    content,
     exclude
   );
 }
@@ -133,6 +133,7 @@ export async function notifyStatusChange(params: {
     issue.projectId,
     [issue.assigneeId, ...(issueWithWatchers?.watchers.map((w) => w.userId) ?? [])],
     {
+      kind: "status",
       title: `${issue.key} moved to ${prettifyStatusName(to)}`,
       message: `Status changed from ${prettifyStatusName(from)} to ${prettifyStatusName(to)}`,
       link: issueLink(projectKey, issue.key),

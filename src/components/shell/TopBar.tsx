@@ -139,7 +139,10 @@ export default function TopBar({ currentProject, onCreateIssue }: TopBarProps) {
           </Tooltip>
         )}
         <IconButton label="Keyboard shortcuts" icon={<HelpCircle />} onClick={openShortcutsModal} className="hidden sm:inline-flex" />
-        <NotificationsMenu />
+        {/* On a phone the tab bar has the Inbox, with the same count. */}
+        <div className="hidden md:block">
+          <NotificationsMenu />
+        </div>
       </div>
       {canFilterPage && phoneFilterOpen && <div className="border-t border-subtle px-3 py-2 md:hidden">{filterInput(undefined, true)}</div>}
     </header>

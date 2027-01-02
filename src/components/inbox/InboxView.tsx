@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import { Check, CheckCheck, Inbox as InboxIcon, Loader2 } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import EmailPreferencesDialog from "@/components/auth/EmailPreferencesDialog";
+import { Check, CheckCheck, Inbox as InboxIcon, Loader2, Mail } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import type { Notification } from "@/types";
 import {
@@ -25,6 +26,10 @@ export interface InboxViewProps {
 /** Every notification, a page at a time; the bell in the top bar stays as a quick preview. */
 export default function InboxView({ initial, initialUnread }: InboxViewProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  // ?emails=1, from the foot of every notification email.
+  const showEmails = useSearchParams()?.get("emails") === "1";
+  const setShowEmails = (show: boolean) => router.replace(`${pathname}${show ? "?emails=1" : ""}`, { scroll: false });
   const [filter, setFilter] = useState<Filter>("all");
   const [items, setItems] = useState<Notification[]>(initial.items);
   const [nextCursor, setNextCursor] = useState<string | null>(initial.nextCursor);
@@ -90,6 +95,7 @@ export default function InboxView({ initial, initialUnread }: InboxViewProps) {
 
   return (
     <div className="flex-1 overflow-y-auto bg-page">
+      {showEmails && <EmailPreferencesDialog onClose={() => setShowEmails(false)} />}
       <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-8 sm:py-8">
         <div className="flex flex-wrap items-center gap-3">
           <div role="group" aria-label="Show" className="inline-flex rounded-control border border-subtle bg-surface p-0.5">
@@ -109,6 +115,10 @@ export default function InboxView({ initial, initialUnread }: InboxViewProps) {
             ))}
           </div>
           <div className="flex-1" />
+          <Button size="sm" variant="ghost" onClick={() => setShowEmails(true)}>
+            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+            Email notifications
+          </Button>
           <Button size="sm" onClick={markAll} disabled={unread === 0}>
             <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
             Mark all as read
@@ -124,7 +134,7 @@ export default function InboxView({ initial, initialUnread }: InboxViewProps) {
           <div className="flex flex-col items-center gap-2 rounded-card border border-dashed border-strong px-6 py-16 text-center">
             <InboxIcon className="h-6 w-6 text-muted" aria-hidden="true" />
             <p className="text-[13px] font-medium text-ink">{filter === "unread" ? "No unread notifications" : "Your inbox is empty"}</p>
-            <p className="text-[13px] text-ink-2">Mentions, assignments and changes to issues you watch arrive here.</p>
+            <p className="text-[13px] text-ink-2">Mentions, assignments, due dates and changes to issues you watch arrive here.</p>
           </div>
         ) : (
           groups.map((group) => (

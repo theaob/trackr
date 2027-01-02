@@ -26,6 +26,8 @@ services:
       # enabling it without a proxy breaks sign-in (the session cookie would
       # be marked Secure and get dropped over plain HTTP).
       - TAMAM_TRUST_PROXY=${TAMAM_TRUST_PROXY:-0}
+      # The time zone due date reminders use, such as Europe/Istanbul.
+      - TZ=${TZ:-UTC}
     volumes:
       - tamam_data:/app/data
 

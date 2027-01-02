@@ -162,7 +162,7 @@ describe("a deactivated account", () => {
 
   it("gets no notifications or mentions, and can't be added to a project or lead one", async () => {
     ok(await deactivateSam());
-    const content = { title: "t", message: "m", link: "/" };
+    const content = { kind: "status" as const, title: "t", message: "m", link: "/" };
     expect(await notifyUsers(ids.shared, [ids.sam, ids.kim], content)).toEqual([ids.kim]);
     await prisma.project.update({ where: { id: ids.shared }, data: { allowAnonymousViewers: true } });
     expect(await notifyUsers(ids.shared, [ids.sam, ids.kim], content)).toEqual([ids.kim]);

@@ -16,6 +16,7 @@ import { pipeline } from "stream/promises";
 import { createGzip } from "zlib";
 import packageJson from "../../package.json";
 import prisma from "@/lib/db";
+import { createNotifications } from "@/lib/emailNotifications";
 import { attachmentDir, avatarDir, backupDir } from "@/lib/paths";
 
 export type BackupKind = "manual" | "auto";
@@ -291,9 +292,10 @@ async function reportFailure(error: unknown, previousError: string | null) {
   await prisma.instanceSettings.update({ where: { id: "default" }, data: { lastBackupError: message } });
   if (previousError) return;
   const admins = await prisma.user.findMany({ where: { isInstanceAdmin: true, deactivatedAt: null }, select: { id: true } });
-  await prisma.notification.createMany({
-    data: admins.map(({ id }) => ({ userId: id, title: "The automatic backup failed", message, link: "/settings?section=backups" })),
-  });
+  await createNotifications(
+    "system",
+    admins.map(({ id }) => ({ userId: id, title: "The automatic backup failed", message, link: "/settings?section=backups" }))
+  );
 }
 
 /** Called once when the server starts. */

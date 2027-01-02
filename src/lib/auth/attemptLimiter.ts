@@ -78,6 +78,8 @@ const limiters = globalThis as unknown as {
   tamamSignInByAccount?: AttemptLimiter;
   tamamSignInByClient?: AttemptLimiter;
   tamamTokenByClient?: AttemptLimiter;
+  tamamResetByAddress?: AttemptLimiter;
+  tamamResetByClient?: AttemptLimiter;
 };
 
 /** Per account: stops guessing one person's password, wherever it comes from. */
@@ -86,3 +88,7 @@ export const signInByAccount = (limiters.tamamSignInByAccount ??= new AttemptLim
 export const signInByClient = (limiters.tamamSignInByClient ??= new AttemptLimiter(30, FIFTEEN_MINUTES));
 /** Per client address (when known): invalid API tokens. */
 export const tokenByClient = (limiters.tamamTokenByClient ??= new AttemptLimiter(30, FIFTEEN_MINUTES));
+/** Password reset emails asked for, per email address, so nobody's inbox can be flooded. */
+export const resetByAddress = (limiters.tamamResetByAddress ??= new AttemptLimiter(3, FIFTEEN_MINUTES));
+/** The same per client address (when known). */
+export const resetByClient = (limiters.tamamResetByClient ??= new AttemptLimiter(20, FIFTEEN_MINUTES));

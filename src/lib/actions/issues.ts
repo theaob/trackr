@@ -736,6 +736,7 @@ export async function createIssue(data: {
       data.projectId,
       [data.assigneeId],
       {
+        kind: "assigned",
         title: `You were assigned to ${newIssue.key}`,
         message: newIssue.title,
         link: issueLink(project.key, newIssue.key),
@@ -912,6 +913,7 @@ async function recordAssignmentChanges(
       before.projectId,
       [after.assigneeId],
       {
+        kind: "assigned",
         title: `You were assigned to ${before.key}`,
         message: before.title,
         link: issueLink(before.project.key, before.key),

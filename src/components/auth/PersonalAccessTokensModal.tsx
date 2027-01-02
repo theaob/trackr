@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import { copyText } from "@/lib/copyText";
 import { useCurrentUser } from "@/context/UserContext";
 import { PersonalAccessToken } from "@/types";
 import {
@@ -157,8 +158,8 @@ export default function PersonalAccessTokensModal({
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+  const copyToClipboard = async (text: string) => {
+    if (!(await copyText(text))) return;
     setCopied(text);
     setTimeout(() => setCopied((current) => (current === text ? null : current)), 2500);
   };

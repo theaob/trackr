@@ -205,6 +205,13 @@
   - PBKDF2-SHA512 password hashing (210k iterations) with transparent upgrades.
   - Repeated wrong passwords lock that account's sign-in for 15 minutes, and
     instance administrators can turn off account creation from the sign-in page.
+  - **Invite people** from **System Settings > Users**: a link that creates one
+    account, works once within 7 days, and can add them to a project you manage.
+    It works with account creation turned off.
+  - **Reset a password** from the same page with a link that works once within
+    24 hours. With [email](#-email) set up, **Forgot it?** on the sign-in page
+    emails people their own.
+  - Anyone can change their name from the account menu.
   - Anyone can change their password or sign out their other sessions from the
     account menu (**Password & sessions**); either ends every other session, and
     revokes your access tokens too unless you untick it.
@@ -226,6 +233,10 @@
   that names it (`project = APOLLO`). Its administrators can restore it.
 - 💾 **Backups** of the database and every uploaded file, made from System
   Settings or automatically every day. See [Backups](#-backups).
+- ✉️ **Email**, if you have a mail server: invitations, password resets and the
+  notifications each person chooses. See [Email](#-email).
+- ⏰ **Due date reminders**: an assignee hears the day before an open issue is
+  due and once it's overdue, in the Inbox and by email.
 - 🤖 **Claude access (MCP)**: connect Claude to Tamam and ask it to assign
   issues to people, create and update them, comment, or find them. See
   [Connecting Claude](#-connecting-claude-mcp).
@@ -234,7 +245,7 @@
   Members and roles are tables edited in place. A section with unsaved changes
   shows a bar to save or discard them. `?section=` in the address opens a
   section directly. **System Settings** has the same layout: Users, Single
-  sign-on, Backups and About this install.
+  sign-on, Email, Backups and About this install.
 
 ---
 
@@ -334,6 +345,27 @@ docker run -d -p 3000:3000 -v tamam_data:/app/data --name tamam ghcr.io/theaob/t
 
 ---
 
+## ✉️ Email
+
+Tamam works without email: notifications stay in the Inbox, and administrators
+copy invitation and password reset links to pass on themselves.
+
+To send email, an instance administrator fills in **System Settings > Email**:
+the mail server (SMTP), its encryption and port, a username and password if it
+needs them, the address to send from, and the address people open Tamam at,
+which the links start with. Save, send yourself a test, then tick **Send email**.
+If sending fails later, administrators get a notification with the reason, and
+Tamam keeps trying for a day.
+
+- **Each person chooses** what they get by email, in the account menu under
+  **Email notifications**. Assignments, mentions and due dates are on to begin
+  with; comments and status changes are off.
+- Notifications wait about a minute, so several changes make one email, and what
+  someone has already read in Tamam isn't emailed.
+- **Due date reminders** go out from 8:00 in the server's time zone. Docker
+  containers run in UTC unless you set the `TZ` variable, such as
+  `TZ=Europe/Istanbul`.
+
 ## 💾 Backups
 
 Instance administrators make, download and delete backups in **System Settings >
@@ -346,8 +378,8 @@ A backup is one `.tar.gz` with the database, attachments and profile pictures,
 saved in `<data dir>/backups`. Tamam keeps running while it's made.
 
 - **Keep copies somewhere else.** That folder is on the same disk as the data.
-- **Keep them private.** They hold everything, password hashes and webhook
-  secrets included.
+- **Keep them private.** They hold everything, password hashes, webhook secrets
+  and the mail server's password included.
 - The session secret isn't in them. Restoring onto a new machine signs everyone
   out, unless you set the same `AUTH_SECRET`.
 
@@ -461,7 +493,7 @@ A few other changes are worth knowing about when upgrading:
 - **Account creation can be turned off.** Anyone who can reach the sign-in
   page can create an account by default. On an instance exposed to the
   internet, turn this off under **System Settings → Users**; people can still
-  join through SSO.
+  join through SSO or an invitation link.
 - **Access is membership-driven.** Projects created before memberships existed
   are backfilled once with every user on first load, so nothing disappears, but
   newly registered accounts no longer join every project automatically.
@@ -647,7 +679,8 @@ and a chart as a table), the roadmap, releases (creating a version, its issues
 and its menu), every project and system settings section, including the
 unsaved-changes bar, the status colour swatches and the dialogs they open
 (including adding a member, after a second person signs up), making and
-downloading a backup, deactivating an account, archiving a project, the create-issue,
+downloading a backup, deactivating an account, inviting someone and resetting a
+password with links, the email settings with a stand-in mail server, archiving a project, the create-issue,
 password, access-token, keyboard-shortcut and permissions dialogs, and a public
 project seen by someone who isn't signed in. Every page must have exactly one
 `h1`, dialogs opened with reduced motion must not animate, and every check runs

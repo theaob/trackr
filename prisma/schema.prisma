@@ -28,6 +28,14 @@ model User {
   // No longer read since 0.39.0, when the redesigned layout became the only one.
   // Kept so upgrading needs no destructive migration.
   useNewLayout      Boolean    @default(false)
+  // Which notifications also arrive by email, once the install can send any.
+  emailAssigned        Boolean               @default(true)
+  emailMentions        Boolean               @default(true)
+  emailComments        Boolean               @default(false)
+  emailStatusChanges   Boolean               @default(false)
+  emailDueDates        Boolean               @default(true)
+  // Problems with the install itself; only administrators are told of those.
+  emailSystem          Boolean               @default(true)
   assignedIssues Issue[]       @relation("Assignee")
   reportedIssues Issue[]       @relation("Reporter")
   comments       Comment[]
@@ -41,6 +49,8 @@ model User {
   projectMembers      ProjectMember[]
   personalAccessTokens PersonalAccessToken[]
   savedViews          SavedView[]
+  sentInvitations      Invitation[]
+  passwordResets       PasswordReset[]
   createdAt           DateTime      @default(now())
 }
 
@@ -74,6 +84,7 @@ model Project {
   labels       Label[]
   components   Component[]
   customRoles  CustomRole[]
+  invitations           Invitation[]
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -371,6 +382,7 @@ model Issue {
   components  IssueComponent[]
   worklogs    Worklog[]
   unfinishedInSprints SprintUnfinishedIssue[]
+  dueReminders             DueReminder[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -459,10 +471,57 @@ model Notification {
   message   String
   link      String?
   read      Boolean  @default(false)
+  // Set while it waits to go out by email; null once sent, or if it won't be.
+  emailDueAt DateTime?
   createdAt DateTime @default(now())
 
   @@index([userId, read])
   @@index([userId, createdAt])
+  @@index([emailDueAt])
+}
+
+// Who has been told that an issue is due, so nobody is told twice. A new due
+// date or assignee makes it news again.
+model DueReminder {
+  id        String   @id @default(cuid())
+  issueId   String
+  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  userId    String
+  dueDate   DateTime
+  stage     String // "SOON", "OVERDUE"
+  createdAt DateTime @default(now())
+
+  @@unique([issueId, userId, dueDate, stage])
+}
+
+// A link that lets someone create an account. Deleted once used or withdrawn.
+model Invitation {
+  id          String   @id @default(cuid())
+  email       String
+  // Only the hash is kept, so a copy of the database has no working links.
+  tokenHash   String   @unique
+  // The project they join, if any.
+  projectId   String?
+  project     Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectRole String   @default("MEMBER")
+  invitedById String?
+  invitedBy   User?    @relation(fields: [invitedById], references: [id], onDelete: SetNull)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([email])
+}
+
+// A link that lets someone choose a new password. Deleted once used.
+model PasswordReset {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model PersonalAccessToken {
@@ -542,10 +601,6 @@ model SsoConfig {
   updatedAt            DateTime @updatedAt
 }
 
-
-
-
-
 /// Instance-wide settings; a single row with id "default".
 model InstanceSettings {
   id                    String   @id @default("default")
@@ -556,6 +611,18 @@ model InstanceSettings {
   automaticBackupsKept  Int      @default(7)
   // Why the last automatic backup failed; null once one succeeds.
   lastBackupError       String?
+  // The mail server Tamam sends through.
+  emailEnabled          Boolean  @default(false)
+  smtpHost              String?
+  smtpPort              Int      @default(587)
+  smtpSecurity          String   @default("STARTTLS") // "STARTTLS", "TLS", "NONE"
+  smtpUser              String?
+  smtpPassword          String?
+  emailFrom             String?
+  // Where people reach this install, for the links in emails.
+  appUrl                String?
+  // Why the last email couldn't be sent; null once one goes out.
+  lastEmailError        String?
   updatedAt             DateTime @updatedAt
 }
 

@@ -378,9 +378,9 @@ describe("Mobile Viewport & Navigation", () => {
 
   it("renders mobile desktop-only notice and wraps settings layout in hidden md:block in GeneralSettingsView", () => {
     const html = renderToStaticMarkup(
-      React.createElement(GeneralSettingsView, {
+      React.createElement(ToastProvider, null, React.createElement(GeneralSettingsView, {
         initialSystemInfo: null,
-      })
+      }))
     );
 
     // Mobile notice visible on md:hidden

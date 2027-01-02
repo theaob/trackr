@@ -4,6 +4,7 @@ const { db } = vi.hoisted(() => ({
   db: {
     project: { findUnique: vi.fn() },
     user: { findMany: vi.fn() },
+    instanceSettings: { findUnique: vi.fn() },
     notification: { createMany: vi.fn() },
     activityLog: { createMany: vi.fn() },
   },
@@ -40,6 +41,7 @@ describe("mention notifications", () => {
           title: "Mentioned in a comment on APOLLO-7",
           message: expect.stringContaining("Ada Lovelace mentioned you"),
           link: "/projects/APOLLO/issues/APOLLO-7",
+          emailDueAt: null,
         },
       ],
     });

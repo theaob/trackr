@@ -1,13 +1,13 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { MIN_PASSWORD_LENGTH } from "@/lib/auth/accountRules";
 import { revalidatePath } from "next/cache";
 import { hashPassword } from "@/lib/auth/password";
 import { startSession, PUBLIC_USER_SELECT } from "@/lib/auth/session";
 import { AuthError, toActionError } from "@/lib/auth/guards";
 import { seedDefaultWorkflow } from "@/lib/workflow";
 
-const MIN_PASSWORD_LENGTH = 8;
 const PROJECT_KEY_PATTERN = /^[A-Z0-9]{2,10}$/;
 
 /** True until the first account exists. Setup is a one-time gate, not a role. */

@@ -1,5 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { startFakeMailServer } from "../src/test/fakeMailServer";
 
 // axe-core against the pages every install sees first: setup, sign-in and
 // Projects. Serious and critical findings fail the run; the rest are listed.
@@ -294,6 +295,8 @@ test.describe.serial("accessibility", () => {
     await page.goto("/home");
     const assigned = page.getByRole("region", { name: "Assigned to you" });
     await expect(assigned).toBeVisible();
+    // The tab bar has the Inbox, so the bell is only on wider screens.
+    await expect(page.getByRole("button", { name: /^Notifications/ })).toBeHidden();
     // Nothing runs off the side of the phone.
     expect((await assigned.boundingBox())!.x + (await assigned.boundingBox())!.width).toBeLessThanOrEqual(390);
     await expectNoSeriousViolations(page, "Home (phone)");
@@ -477,7 +480,7 @@ test.describe.serial("accessibility", () => {
     await page.goto("/settings");
     await expect(page.getByRole("heading", { level: 1, name: "System settings" })).toBeVisible();
     const system = page.getByRole("navigation", { name: "System settings" });
-    for (const section of ["Users", "Single sign-on", "Backups", "About this install"]) {
+    for (const section of ["Users", "Single sign-on", "Email", "Backups", "About this install"]) {
       await system.getByRole("button", { name: section }).click();
       await expect(page.getByRole("heading", { level: 2, name: section, exact: true })).toBeVisible();
       await expectNoSeriousViolations(page, `System settings, ${section.toLowerCase()}`);
@@ -513,6 +516,123 @@ test.describe.serial("accessibility", () => {
     await expectNoSeriousViolations(page, "Users, one deactivated");
     await reactivate.click();
     await expect(page.getByRole("button", { name: "Deactivate Grace Hopper" })).toBeVisible();
+  });
+
+  test("inviting someone, and resetting a password, with links", async ({ browser }, testInfo) => {
+    test.setTimeout(60_000);
+    const signedOut = async (link: string) => {
+      const guestContext = await browser.newContext({ baseURL: testInfo.project.use.baseURL, reducedMotion: "reduce" });
+      const guest = await guestContext.newPage();
+      await guest.goto(link);
+      return guest;
+    };
+
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Invite someone" }).click();
+    const invite = page.getByRole("dialog", { name: "Invite someone" });
+    await expectNoSeriousViolations(page, "Invite dialog", "[role=dialog]");
+    await invite.getByLabel(/^Email/).fill("hedy@example.com");
+    await invite.getByRole("combobox", { name: "Add to a project" }).click();
+    await page.getByRole("option", { name: "Apollo" }).click();
+    await invite.getByRole("button", { name: "Create link" }).click();
+    const ready = page.getByRole("dialog", { name: "Invitation ready" });
+    const inviteLink = await ready.getByLabel("Invitation link").inputValue();
+    await expectNoSeriousViolations(page, "Invitation link", "[role=dialog]");
+    await ready.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("list", { name: "Open invitations" })).toContainText("hedy@example.com");
+    await expectNoSeriousViolations(page, "Users, with an invitation");
+
+    const hedy = await signedOut(inviteLink);
+    await expect(hedy.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    await expectNoSeriousViolations(hedy, "Accept an invitation");
+    await hedy.getByLabel(/^Full name/).fill("Hedy Lamarr");
+    await hedy.getByLabel(/^Password/).fill("frequency hopping");
+    await hedy.getByRole("button", { name: "Create account" }).click();
+    await hedy.waitForURL(/\/projects\/APOLLO\/board/);
+    await hedy.context().close();
+    const late = await signedOut(inviteLink);
+    await expect(late.getByRole("heading", { name: "This invitation can't be used" })).toBeVisible();
+    await expectNoSeriousViolations(late, "A used invitation");
+    await late.context().close();
+
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Reset Grace Hopper's password" }).click();
+    await page.getByRole("button", { name: "Create link" }).click();
+    const resetLink = await page.getByLabel("Reset link").inputValue();
+    await expectNoSeriousViolations(page, "Reset link", "[role=dialog]");
+    await page.getByRole("button", { name: "Done" }).click();
+    const grace = await signedOut(resetLink);
+    await grace.getByLabel(/^New password/).fill("a brand new password");
+    await grace.getByLabel(/^Repeat new password/).fill("a brand new password");
+    await expectNoSeriousViolations(grace, "Choose a new password");
+    await grace.getByRole("button", { name: "Save and sign in" }).click();
+    await grace.waitForURL(/\/home/);
+    await grace.context().close();
+  });
+
+  test("email: the server, a test, a forgotten password, and who gets what", async ({ browser }, testInfo) => {
+    test.setTimeout(60_000);
+    const mail = await startFakeMailServer();
+    try {
+      await page.goto("/settings?section=email");
+      await page.getByLabel(/^Mail server/).fill("127.0.0.1");
+      await page.getByRole("combobox", { name: "Encryption" }).click();
+      await page.getByRole("option", { name: /^Not encrypted/ }).click();
+      await page.getByLabel(/^Port/).fill(String(mail.port));
+      await page.getByLabel(/^Send from/).fill("tamam@example.com");
+      await page.getByRole("checkbox", { name: "Send email" }).check();
+      await expectNoSeriousViolations(page, "Email settings, unsaved");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await page.getByRole("button", { name: "Send a test email" }).click();
+      await expect(page.getByText("Test email sent")).toBeVisible();
+      expect(mail.received).toMatchObject([{ from: "tamam@example.com", to: "ada@example.com" }]);
+
+      const guestContext = await browser.newContext({ baseURL: testInfo.project.use.baseURL, reducedMotion: "reduce" });
+      const guest = await guestContext.newPage();
+      await guest.goto("/login");
+      await guest.getByLabel("Email").fill("grace@example.com");
+      await guest.getByRole("button", { name: "Forgot it?" }).click();
+      await expectNoSeriousViolations(guest, "Forgot password");
+      await guest.getByRole("button", { name: "Email me a link" }).click();
+      await expect(guest.getByRole("status").filter({ hasText: "If grace@example.com has an account" })).toBeVisible();
+      await expect.poll(() => mail.received.length).toBe(2);
+      const link = mail.received[1].body.match(/http\S+\/reset-password\/[\w-]{43}/)![0];
+      await guest.goto(link);
+      await expect(guest.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+      await guestContext.close();
+
+      await page.goto("/inbox?emails=1");
+      const choices = page.getByRole("dialog", { name: "Email notifications" });
+      await expect(choices.getByRole("switch", { name: "Mentions" })).toBeChecked();
+      await expectNoSeriousViolations(page, "Email notifications dialog", "[role=dialog]");
+      await choices.getByRole("switch", { name: "Comments" }).click();
+      await choices.getByRole("button", { name: "Done" }).click();
+      await page.getByRole("button", { name: "Email notifications" }).click();
+      await expect(choices.getByRole("switch", { name: "Comments" })).toBeChecked();
+
+      await page.goto("/settings?section=email");
+      await page.getByRole("checkbox", { name: "Send email" }).uncheck();
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByText("Email settings saved")).toBeVisible();
+    } finally {
+      await mail.close();
+    }
+  });
+
+  test("changing your name", async () => {
+    const rename = async (from: string, to: string) => {
+      await page.getByRole("button", { name: new RegExp(from) }).click();
+      await page.getByRole("menuitem", { name: "Change name" }).click();
+      const dialog = page.getByRole("dialog", { name: "Change your name" });
+      await dialog.getByLabel(/^Name/).fill(to);
+      await expectNoSeriousViolations(page, "Change name dialog", "[role=dialog]");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByRole("button", { name: new RegExp(to) })).toBeVisible();
+    };
+    await page.goto("/inbox");
+    await rename("Ada Lovelace", "Ada King");
+    await rename("Ada King", "Ada Lovelace");
   });
 
   test("archiving a project, and restoring it", async () => {

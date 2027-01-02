@@ -58,6 +58,7 @@ export async function addComment(
     });
 
     const commentNotice = {
+      kind: "comment" as const,
       title: `New comment on ${issue.key}`,
       message: `${comment.author.name}: ${content.slice(0, 60)}${content.length > 60 ? "..." : ""}`,
       link: issueLink(issue.project.key, issue.key),
@@ -77,9 +78,7 @@ export async function addComment(
     await notifyWatchers(
       issueId,
       [actorId, issue.assigneeId, issue.reporterId, ...mentioned],
-      commentNotice.title,
-      commentNotice.message,
-      commentNotice.link
+      commentNotice
     );
 
     try {

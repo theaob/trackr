@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Camera, ChevronsUpDown, Keyboard, KeyRound, Loader2, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import { Camera, ChevronsUpDown, Keyboard, KeyRound, Loader2, LogOut, Mail, PencilLine, ShieldCheck, Trash2 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { useKeyboardShortcutsContext } from "@/context/KeyboardShortcutsContext";
 import { useAccountActions } from "@/hooks/useAccountActions";
@@ -9,6 +9,8 @@ import { useProjectPermissions } from "@/hooks/useProjectPermissions";
 import UserAvatar from "@/components/common/UserAvatar";
 import PersonalAccessTokensModal from "@/components/auth/PersonalAccessTokensModal";
 import AccountSecurityModal from "@/components/auth/AccountSecurityModal";
+import ChangeNameDialog from "@/components/auth/ChangeNameDialog";
+import EmailPreferencesDialog from "@/components/auth/EmailPreferencesDialog";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/Menu";
 import { cn } from "@/components/ui/cn";
 import type { Project } from "@/types";
@@ -25,6 +27,8 @@ export default function AccountMenu({ collapsed, currentProject }: { collapsed: 
   const { avatarUploading, uploadAvatar, deleteAvatar, signingOut, signOut } = useAccountActions();
   const [showTokens, setShowTokens] = useState(false);
   const [showSecurity, setShowSecurity] = useState(false);
+  const [showName, setShowName] = useState(false);
+  const [showEmails, setShowEmails] = useState(false);
   const avatarInput = useRef<HTMLInputElement>(null);
 
   if (!currentUser) return null;
@@ -91,6 +95,12 @@ export default function AccountMenu({ collapsed, currentProject }: { collapsed: 
               Remove avatar
             </MenuItem>
           )}
+          <MenuItem icon={<PencilLine />} onSelect={() => setShowName(true)}>
+            Change name
+          </MenuItem>
+          <MenuItem icon={<Mail />} onSelect={() => setShowEmails(true)}>
+            Email notifications
+          </MenuItem>
           <MenuItem icon={<KeyRound />} onSelect={() => setShowTokens(true)}>
             Personal access tokens
           </MenuItem>
@@ -109,6 +119,8 @@ export default function AccountMenu({ collapsed, currentProject }: { collapsed: 
         </MenuContent>
       </Menu>
       <PersonalAccessTokensModal isOpen={showTokens} onClose={() => setShowTokens(false)} />
+      {showName && <ChangeNameDialog onClose={() => setShowName(false)} />}
+      {showEmails && <EmailPreferencesDialog onClose={() => setShowEmails(false)} />}
       <AccountSecurityModal isOpen={showSecurity} onClose={() => setShowSecurity(false)} />
     </>
   );

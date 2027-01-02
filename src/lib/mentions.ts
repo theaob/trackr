@@ -1,4 +1,5 @@
 import prisma from "@/lib/db";
+import { createNotifications } from "@/lib/emailNotifications";
 import { issueHref } from "@/lib/issueUrls";
 
 /**
@@ -99,14 +100,15 @@ export async function notifyMentions({
   if (mentioned.length === 0) return [];
 
   const snippet = `${(text ?? "").slice(0, 60)}${(text ?? "").length > 60 ? "..." : ""}`;
-  await prisma.notification.createMany({
-    data: mentioned.map((user) => ({
+  await createNotifications(
+    "mention",
+    mentioned.map((user) => ({
       userId: user.id,
       title: where === "comment" ? `Mentioned in a comment on ${issue.key}` : `Mentioned in ${issue.key}`,
       message: `${actor.name} mentioned you: "${snippet}"`,
       link: issueHref(issue.projectKey, issue.key),
-    })),
-  });
+    }))
+  );
   await prisma.activityLog.createMany({
     data: mentioned.map((user) => ({
       issueId: issue.id,

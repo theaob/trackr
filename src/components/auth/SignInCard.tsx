@@ -15,7 +15,10 @@ import {
   Building2,
   Loader2,
 } from "lucide-react";
+import { JOB_TITLES } from "@/lib/auth/accountRules";
+import { canResetPasswordByEmail } from "@/lib/actions/passwordReset";
 import { Select } from "@/components/ui/Select";
+import ForgotPassword from "./ForgotPassword";
 
 interface SignInCardProps {
   onSuccess?: (user: User) => void;
@@ -36,6 +39,8 @@ export default function SignInCard({ onSuccess }: SignInCardProps) {
   const [ssoConfig, setSsoConfig] = useState<any>(null);
   // Unknown until loaded, and hidden meanwhile, so the tab never flashes up.
   const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [forgot, setForgot] = useState(false);
+  const [resetByEmail, setResetByEmail] = useState(false);
 
   // Status State
   const [loading, setLoading] = useState(false);
@@ -44,6 +49,7 @@ export default function SignInCard({ onSuccess }: SignInCardProps) {
 
   useEffect(() => {
     getSsoPublicConfig().then((cfg) => setSsoConfig(cfg));
+    canResetPasswordByEmail().then(setResetByEmail);
     isSelfRegistrationOpen().then((open) => {
       setRegistrationOpen(open);
       if (!open) setActiveTab("login");
@@ -123,7 +129,7 @@ export default function SignInCard({ onSuccess }: SignInCardProps) {
         {/* Tab Navigation */}
         <div className="flex border-b border-subtle bg-page/80 px-6 pt-3 gap-2">
           <button
-            onClick={() => { setActiveTab("login"); setError(null); }}
+            onClick={() => { setActiveTab("login"); setForgot(false); setError(null); }}
             className={`pb-3 text-xs font-semibold px-3 border-b-2 flex items-center gap-1.5 transition-colors ${
               activeTab === "login"
                 ? "border-accent text-accent"
@@ -166,7 +172,8 @@ export default function SignInCard({ onSuccess }: SignInCardProps) {
           )}
 
           {/* TAB 1: LOGIN */}
-          {activeTab === "login" && (
+          {activeTab === "login" && forgot && <ForgotPassword byEmail={resetByEmail} initialEmail={email} onBack={() => setForgot(false)} />}
+          {activeTab === "login" && !forgot && (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label htmlFor="auth-login-email" className="block text-xs font-semibold text-ink mb-1">Email</label>
@@ -186,7 +193,12 @@ export default function SignInCard({ onSuccess }: SignInCardProps) {
               </div>
 
               <div>
-                <label htmlFor="auth-login-password" className="block text-xs font-semibold text-ink mb-1">Password</label>
+                <div className="mb-1 flex items-baseline justify-between gap-3">
+                  <label htmlFor="auth-login-password" className="text-xs font-semibold text-ink">Password</label>
+                  <button type="button" onClick={() => { setForgot(true); setError(null); }} className="text-xs text-accent hover:underline">
+                    Forgot it?
+                  </button>
+                </div>
                 <div className="relative">
                   <Lock aria-hidden="true" className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                   <input
@@ -293,7 +305,7 @@ export default function SignInCard({ onSuccess }: SignInCardProps) {
                   id="auth-register-role"
                   value={role}
                   onChange={setRole}
-                  options={["Developer", "Senior Developer", "QA Lead", "Product Owner", "Project Lead"].map((r) => ({ value: r, label: r }))}
+                  options={JOB_TITLES.map((r) => ({ value: r, label: r }))}
                 />
               </div>
 

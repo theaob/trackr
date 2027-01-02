@@ -14,25 +14,32 @@ import {
   CheckCircle2,
   AlertCircle,
   FolderPlus,
+  KeyRound,
   Shield,
   Loader2,
   Lock,
   Unlock,
 } from "lucide-react";
 import { Tooltip } from "@/components/ui/Popover";
-import { Button } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { activeUsers } from "@/lib/people";
 import DeactivateUserDialog from "./DeactivateUserDialog";
+import InvitationsCard from "./InvitationsCard";
+import ResetPasswordDialog from "./ResetPasswordDialog";
+
+/** As getInstanceUsers lists them. */
+type InstanceUser = User & { usesPassword?: boolean };
 
 export default function UsersSettingsTab() {
   const { currentUser } = useCurrentUser();
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<InstanceUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState<boolean | null>(null);
   const [updatingRegistration, setUpdatingRegistration] = useState(false);
   const [deactivating, setDeactivating] = useState<User | null>(null);
+  const [resetting, setResetting] = useState<User | null>(null);
   const [message, setMessage] = useState<{
     type: "success" | "error";
     text: string;
@@ -68,7 +75,7 @@ export default function UsersSettingsTab() {
     setLoading(true);
     try {
       const data = await getInstanceUsers();
-      setUsers(data as User[]);
+      setUsers(data as InstanceUser[]);
     } catch {
       setMessage({ type: "error", text: "Failed to load users list." });
     } finally {
@@ -225,6 +232,7 @@ export default function UsersSettingsTab() {
           onDeactivated={(at, openIssues) => handleDeactivated(deactivating, at, openIssues)}
         />
       )}
+      {resetting && <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />}
       {/* Informational Banner */}
       <div className="bg-surface border border-subtle rounded-lg p-5 shadow-2xs">
         <div className="flex items-start gap-4">
@@ -275,7 +283,7 @@ export default function UsersSettingsTab() {
           <p className="text-xs text-ink-2 mt-1 leading-relaxed">
             Let anyone who can reach this instance create an account from the sign-in page. Turn this off for
             an instance exposed to the internet; people can still sign in through SSO if it&apos;s set up,
-            or you can turn it back on briefly while someone joins.
+            or you can invite them below.
           </p>
         </div>
         {registrationOpen === null ? (
@@ -290,6 +298,8 @@ export default function UsersSettingsTab() {
           })
         )}
       </div>
+
+      <InvitationsCard />
 
       {/* Notifications */}
       {message && (
@@ -337,12 +347,12 @@ export default function UsersSettingsTab() {
           </div>
         ) : (
           <div className="divide-y divide-subtle">
-            <div className="bg-page/70 px-4 py-2.5 grid grid-cols-12 text-[11px] font-semibold text-ink-2 uppercase tracking-wider">
-              <span className="col-span-4">User</span>
-              <span className="col-span-2">Role</span>
-              <span className="col-span-2 text-right">Create Projects</span>
-              <span className="col-span-2 text-right">Instance Admin</span>
-              <span className="col-span-2 text-right">Account</span>
+            <div className="bg-page/70 px-4 py-2.5 grid grid-cols-[minmax(0,1fr)_7rem_8rem_7.5rem_9.5rem] text-[11px] font-semibold text-ink-2 uppercase tracking-wider">
+              <span>User</span>
+              <span>Role</span>
+              <span className="text-right">Create Projects</span>
+              <span className="text-right">Instance Admin</span>
+              <span className="text-right">Account</span>
             </div>
 
             {filteredUsers.map((user) => {
@@ -353,10 +363,10 @@ export default function UsersSettingsTab() {
               return (
                 <div
                   key={user.id}
-                  className="px-4 py-3.5 grid grid-cols-12 items-center hover:bg-page/50 transition-colors"
+                  className="px-4 py-3.5 grid grid-cols-[minmax(0,1fr)_7rem_8rem_7.5rem_9.5rem] items-center hover:bg-page/50 transition-colors"
                 >
                   {/* User info */}
-                  <div className="col-span-4 flex items-center gap-3 min-w-0 pr-2">
+                  <div className="flex items-center gap-3 min-w-0 pr-2">
                     <UserAvatar user={user} size="md" />
                     <div className="min-w-0 leading-tight">
                       <div className="text-xs font-semibold text-ink truncate">
@@ -374,14 +384,14 @@ export default function UsersSettingsTab() {
                   </div>
 
                   {/* Role */}
-                  <div className="col-span-2 min-w-0">
+                  <div className="min-w-0">
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-surface-sunk text-ink-2 border border-subtle truncate max-w-full">
                       {user.role || "Member"}
                     </span>
                   </div>
 
                   {/* Project creation */}
-                  <div className={cn("col-span-2 flex items-center justify-end gap-2", user.deactivatedAt && "invisible")}>
+                  <div className={cn("flex items-center justify-end gap-2", user.deactivatedAt && "invisible")}>
                     <span
                       className={`hidden md:inline-flex items-center gap-1 text-[11px] font-medium ${
                         hasPerm ? "text-success" : "text-muted"
@@ -409,7 +419,7 @@ export default function UsersSettingsTab() {
                   </div>
 
                   {/* Instance admin */}
-                  <div className={cn("col-span-2 flex items-center justify-end gap-2", user.deactivatedAt && "invisible")}>
+                  <div className={cn("flex items-center justify-end gap-2", user.deactivatedAt && "invisible")}>
                     {isAdmin && (
                       <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-medium text-accent">
                         <Shield className="w-3 h-3" />
@@ -425,7 +435,7 @@ export default function UsersSettingsTab() {
                     })}
                   </div>
 
-                  <div className="col-span-2 flex items-center justify-end">
+                  <div className="flex items-center justify-end">
                     {user.deactivatedAt ? (
                       <Button size="sm" loading={isUpdating} onClick={() => handleReactivate(user)} aria-label={`Reactivate ${user.name}`}>
                         Reactivate
@@ -433,9 +443,20 @@ export default function UsersSettingsTab() {
                     ) : user.id === currentUser?.id ? (
                       <span className="text-[11px] text-muted">You</span>
                     ) : (
-                      <Button size="sm" disabled={isUpdating} onClick={() => setDeactivating(user)} aria-label={`Deactivate ${user.name}`}>
-                        Deactivate
-                      </Button>
+                      <span className="flex items-center gap-1">
+                        {user.usesPassword && (
+                          <IconButton
+                            size="sm"
+                            label={`Reset ${user.name}'s password`}
+                            title="Reset password"
+                            icon={<KeyRound aria-hidden="true" />}
+                            onClick={() => setResetting(user)}
+                          />
+                        )}
+                        <Button size="sm" disabled={isUpdating} onClick={() => setDeactivating(user)} aria-label={`Deactivate ${user.name}`}>
+                          Deactivate
+                        </Button>
+                      </span>
                     )}
                   </div>
                 </div>

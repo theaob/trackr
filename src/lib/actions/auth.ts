@@ -3,6 +3,7 @@
 import prisma from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import { cleanName, nameError, passwordError } from "@/lib/auth/accountRules";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import {
   PUBLIC_USER_SELECT,
@@ -27,8 +28,6 @@ async function requestClientAddress(): Promise<string | null> {
     return null;
   }
 }
-
-const MIN_PASSWORD_LENGTH = 8;
 
 /**
  * Whether the sign-in page offers "Create account". Public: it's read before
@@ -70,18 +69,14 @@ export async function registerUser(data: {
     }
 
     const email = data.email.trim().toLowerCase();
-    const name = data.name.trim();
+    const name = cleanName(data.name);
 
     if (!email || !name) {
       return { success: false, error: "Name and Email are required." };
     }
 
-    if (!data.password || data.password.length < MIN_PASSWORD_LENGTH) {
-      return {
-        success: false,
-        error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`,
-      };
-    }
+    const problem = nameError(name) ?? passwordError(data.password);
+    if (problem) return { success: false, error: problem };
 
     const existingUser = await prisma.user.findUnique({
       where: { email },
@@ -96,7 +91,7 @@ export async function registerUser(data: {
       data: {
         name,
         email,
-        passwordHash: await hashPassword(data.password),
+        passwordHash: await hashPassword(data.password!),
         authProvider: "LOCAL",
         role: data.role || "Developer",
       },
@@ -233,12 +228,8 @@ export async function changePassword(
         error: "Your account signs in through SSO, so its password is managed by your identity provider.",
       };
     }
-    if (!newPassword || newPassword.length < MIN_PASSWORD_LENGTH) {
-      return {
-        success: false as const,
-        error: `The new password must be at least ${MIN_PASSWORD_LENGTH} characters long.`,
-      };
-    }
+    const problem = passwordError(newPassword);
+    if (problem) return { success: false as const, error: problem };
 
     const lockKey = account.email.toLowerCase();
     const wait = signInByAccount.retryAfterMs(lockKey);
@@ -253,13 +244,35 @@ export async function changePassword(
 
     await prisma.user.update({
       where: { id: account.id },
-      data: { passwordHash: await hashPassword(newPassword), sessionVersion: { increment: 1 } },
+      data: {
+        passwordHash: await hashPassword(newPassword),
+        sessionVersion: { increment: 1 },
+        // A reset link someone else may have asked for is no longer needed.
+        passwordResets: { deleteMany: {} },
+      },
     });
     const revokedTokens = options.revokeTokens === true ? await revokeAllTokens(account.id) : 0;
     await startSession(account.id);
     return { success: true as const, revokedTokens };
   } catch (error) {
     return toActionError(error, "Failed to change password");
+  }
+}
+
+/** Change the name the signed-in user is shown by. */
+export async function changeOwnName(newName: string) {
+  try {
+    const user = await requireUser();
+    const name = cleanName(newName);
+    const problem = nameError(name);
+    if (problem) return { success: false as const, error: problem };
+    await prisma.user.update({ where: { id: user.id }, data: { name } });
+    try {
+      revalidatePath("/", "layout");
+    } catch {}
+    return { success: true as const, name };
+  } catch (error) {
+    return toActionError(error, "Failed to change your name");
   }
 }
 

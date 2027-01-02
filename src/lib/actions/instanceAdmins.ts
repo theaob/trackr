@@ -2,6 +2,7 @@
 
 import prisma from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { endAdminLinks, usesPassword } from "@/lib/auth/accountLinks";
 import { PUBLIC_USER_SELECT } from "@/lib/auth/publicUser";
 import { AuthError, requireInstanceAdmin, toActionError } from "@/lib/auth/guards";
 
@@ -9,10 +10,11 @@ import { AuthError, requireInstanceAdmin, toActionError } from "@/lib/auth/guard
 export async function getInstanceUsers() {
   try {
     await requireInstanceAdmin();
-    return await prisma.user.findMany({
-      select: { ...PUBLIC_USER_SELECT, isInstanceAdmin: true, deactivatedAt: true },
+    const users = await prisma.user.findMany({
+      select: { ...PUBLIC_USER_SELECT, isInstanceAdmin: true, deactivatedAt: true, authProvider: true, passwordHash: true },
       orderBy: { name: "asc" },
     });
+    return users.map(({ authProvider, passwordHash, ...user }) => ({ ...user, usesPassword: usesPassword({ authProvider, passwordHash }) }));
   } catch (error) {
     if (!(error instanceof AuthError)) console.error("Failed to fetch instance users:", error);
     return [];
@@ -33,6 +35,7 @@ export async function setUserInstanceAdmin(userId: string, isInstanceAdmin: bool
         }
       }
       await tx.user.update({ where: { id: userId }, data: { isInstanceAdmin } });
+      if (!isInstanceAdmin) await endAdminLinks(tx, userId);
     });
 
     try {
@@ -115,7 +118,7 @@ export async function deactivateUser(userId: string, successorId?: string | null
     }
 
     const user = await prisma.$transaction(async (tx) => {
-      const existing = await tx.user.findUnique({ where: { id: userId }, select: { deactivatedAt: true } });
+      const existing = await tx.user.findUnique({ where: { id: userId }, select: { deactivatedAt: true, isInstanceAdmin: true } });
       if (!existing) throw new AuthError("User not found.", 404);
 
       const updated = await tx.user.update({
@@ -129,6 +132,7 @@ export async function deactivateUser(userId: string, successorId?: string | null
         throw new AuthError("There must always be at least one instance administrator.", 409);
       }
       await tx.personalAccessToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      if (existing.isInstanceAdmin) await endAdminLinks(tx, userId);
 
       for (const project of projects) {
         await tx.projectMember.upsert({
