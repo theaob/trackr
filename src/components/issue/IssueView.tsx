@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ChevronLeft, ChevronRight, Eye, EyeOff, Link2, Maximize2, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, ChevronLeft, ChevronRight, CopyPlus, Eye, EyeOff, Link2, Maximize2, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import type { Issue } from "@/types";
 import { useCurrentUser } from "@/context/UserContext";
 import { IssueTypeIcon } from "@/components/common/IssueIcons";
@@ -11,12 +11,13 @@ import IssueDescriptionEditor from "@/components/issues/IssueDescriptionEditor";
 import ChildIssuesSection from "@/components/issues/ChildIssuesSection";
 import IssueLinksSection from "@/components/issues/IssueLinksSection";
 import AttachmentsSection from "@/components/issues/AttachmentsSection";
+import TransferDialog from "@/components/bulk/TransferDialog";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/Menu";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/components/ui/cn";
-import { issueHref } from "@/lib/issueUrls";
+import { issueHref, projectKeyOfIssue } from "@/lib/issueUrls";
 import { issueShortcutFor } from "@/lib/issueActivity";
 import IssueProperties, { type PickerName } from "./IssueProperties";
 import PropertyChips from "./PropertyChips";
@@ -134,6 +135,7 @@ export default function IssueView({
   const [titleDraft, setTitleDraft] = useState(issue.title);
   const [description, setDescription] = useState(issue.description ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [transfer, setTransfer] = useState<"copy" | "move" | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // Set while the title or description is being edited: the text it started
@@ -439,6 +441,19 @@ export default function IssueView({
                 Open as page
               </MenuItem>
             )}
+            {currentUser && (
+              <>
+                <MenuSeparator />
+                <MenuItem icon={<CopyPlus aria-hidden="true" />} onSelect={() => setTransfer("copy")}>
+                  Copy issue…
+                </MenuItem>
+                {data.canDelete && (
+                  <MenuItem icon={<ArrowRightLeft aria-hidden="true" />} onSelect={() => setTransfer("move")}>
+                    Move to another project…
+                  </MenuItem>
+                )}
+              </>
+            )}
             {data.canDelete && (
               <>
                 <MenuSeparator />
@@ -613,6 +628,40 @@ export default function IssueView({
           </div>
         </div>
       </div>
+
+      {transfer && (
+        <TransferDialog
+          kind={transfer}
+          issueIds={[issue.id]}
+          projectId={issue.projectId}
+          title={issue.title}
+          onClose={() => setTransfer(null)}
+          onDone={(res) => {
+            const done = res.done.find((d) => d.from === issue.key);
+            const others = res.done.length - 1;
+            setTransfer(null);
+            if (!done) {
+              toast({ title: `Couldn't ${transfer} ${issue.key}`, description: res.failed[0]?.error, tone: "danger" });
+              return;
+            }
+            const there = issueHref(projectKeyOfIssue(done.key), done.key);
+            toast({
+              title: `${transfer === "copy" ? "Copied" : "Moved"} ${issue.key} to ${done.key}`,
+              description: [
+                others > 0 && `With ${others} beneath it.`,
+                res.failed.length > 0 && `${res.failed.length} beneath it couldn't go: ${res.failed[0].error}`,
+              ]
+                .filter(Boolean)
+                .join(" "),
+              tone: res.failed.length ? "info" : "success",
+              ...((transfer === "copy" || variant !== "page") && { duration: 10_000, action: { label: "Open", onClick: () => router.push(there) } }),
+            });
+            if (transfer === "copy") return;
+            if (variant === "page") router.replace(there);
+            else onIssueDeleted?.(issue.id);
+          }}
+        />
+      )}
 
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <DialogContent

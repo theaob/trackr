@@ -40,7 +40,7 @@ import UserAvatar from "@/components/common/UserAvatar";
 import SaveBar from "./SaveBar";
 import LabelsSettings, { type LabelUsage } from "./LabelsSettings";
 import { Select } from "@/components/ui/Select";
-import { ArchiveProject } from "@/components/projects/ProjectArchive";
+import { ArchiveProject, DeleteProject } from "@/components/projects/ProjectArchive";
 import { activeUsers } from "@/lib/people";
 import { Field, Input, Textarea } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
@@ -472,6 +472,7 @@ export default function ProjectSettingsView({
         </form>
       )}
       {section === "general" && permissions.canManageProject && <ArchiveProject project={project} />}
+      {section === "general" && (permissions.canManageProject || permissions.canRestore) && <DeleteProject project={project} />}
 
       {section === "visibility" && (
         <form id="settings-visibility" onSubmit={(e) => save(e, "visibility")} className="space-y-6">

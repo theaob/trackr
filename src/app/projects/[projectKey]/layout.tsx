@@ -4,7 +4,6 @@ import { getSprintOptions } from "@/lib/actions/sprints";
 import { getProjectEpics } from "@/lib/actions/issues";
 import { getProjectWorkflow } from "@/lib/actions/workflows";
 import ProjectLayoutClient from "@/components/layout/ProjectLayoutClient";
-import { denyPageAccess } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +18,9 @@ export default async function ProjectLayout({
   // getProjectByKey returns null when the caller has no membership, so an
   // inaccessible project is indistinguishable from one that does not exist.
   const currentProject = await getProjectByKey(projectKey);
-  if (!currentProject) return denyPageAccess(`/projects/${projectKey}/board`);
+  // Each page turns the caller away itself, and knows where they were going. An
+  // issue's page sends them on if it has moved to a project they can see.
+  if (!currentProject) return children;
 
   const [projects, users, sprints, epics, workflow] = await Promise.all([
     getProjects(),

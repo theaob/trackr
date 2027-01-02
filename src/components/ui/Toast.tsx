@@ -12,11 +12,12 @@ export interface ToastOptions {
   tone?: ToastTone;
   /** Milliseconds before it goes; 0 keeps it until dismissed. */
   duration?: number;
+  /** One thing to do about it, such as Undo. Dismisses the toast. */
+  action?: { label: string; onClick: () => void };
 }
 
-interface ToastItem extends Required<Omit<ToastOptions, "description">> {
+interface ToastItem extends Required<Omit<ToastOptions, "description" | "action">>, Pick<ToastOptions, "description" | "action"> {
   id: number;
-  description?: string;
 }
 
 interface ToastContextValue {
@@ -69,6 +70,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       description: options.description,
       tone: options.tone ?? "info",
       duration: options.duration ?? DEFAULT_DURATION,
+      action: options.action,
     };
     setToasts((current) => [...current, item].slice(-MAX_VISIBLE));
     return id;
@@ -123,6 +125,18 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: num
         <p className="text-[13px] font-medium">{toast.title}</p>
         {toast.description ? <p className="mt-0.5 text-xs text-ink-2">{toast.description}</p> : null}
       </div>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            toast.action!.onClick();
+            onDismiss(toast.id);
+          }}
+          className="-my-1 h-7 shrink-0 rounded-control px-2 text-[13px] font-medium text-accent hover:bg-surface-sunk"
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}

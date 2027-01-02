@@ -69,7 +69,8 @@ export default function IssueTable({
   density: Density;
   selectable: boolean;
   selectedIds: Set<string>;
-  onToggle: (id: string) => void;
+  /** "range" when Shift was held: everything from the last one picked. */
+  onToggle: (id: string, mode: "toggle" | "range") => void;
   onToggleAll: () => void;
   onOpen: (issue: Issue) => void;
   statusColor: (name: string) => string | undefined;
@@ -154,7 +155,7 @@ export default function IssueTable({
   };
 
   return (
-    <table className="w-full min-w-[720px] table-fixed border-separate border-spacing-0">
+    <table className="w-full min-w-[980px] table-fixed border-separate border-spacing-0">
       <thead className="sticky top-0 z-10 bg-surface">
         <tr>
           {selectable && (
@@ -226,7 +227,7 @@ export default function IssueTable({
                     type="checkbox"
                     aria-label={`Select ${issue.key}`}
                     checked={selected}
-                    onChange={() => onToggle(issue.id)}
+                    onChange={(e) => onToggle(issue.id, (e.nativeEvent as MouseEvent).shiftKey ? "range" : "toggle")}
                     className="h-4 w-4 cursor-pointer accent-[rgb(var(--color-accent))]"
                   />
                 </td>

@@ -1,4 +1,5 @@
-import { issueHref } from "@/lib/issueUrls";
+import { AsyncLocalStorage } from "async_hooks";
+import { issueHref, projectKeyOfIssue } from "@/lib/issueUrls";
 import prisma from "@/lib/db";
 import { createNotifications, type NotificationKind } from "@/lib/emailNotifications";
 import { prettifyStatusName } from "@/lib/workflowDisplay";
@@ -16,6 +17,8 @@ export interface NotificationContent {
   title: string;
   message: string;
   link: string;
+  /** The title when it's one of several, for groupNotifications; otherwise its kind decides. */
+  groupTitle?: (count: number) => string;
 }
 
 type MaybeId = string | null | undefined;
@@ -41,6 +44,59 @@ async function pruneNotifications(userIds: string[]) {
   } catch (error) {
     console.error("Failed to prune notifications:", error);
   }
+}
+
+interface HeldNotification extends NotificationContent {
+  userId: string;
+}
+const holding = new AsyncLocalStorage<HeldNotification[]>();
+
+/**
+ * Run a change to many issues so that each person hears about it once, rather
+ * than once an issue: "You were assigned to 12 issues".
+ */
+export async function groupNotifications<T>(work: () => Promise<T>): Promise<T> {
+  if (holding.getStore()) return work();
+  const held: HeldNotification[] = [];
+  try {
+    return await holding.run(held, work);
+  } finally {
+    await sendHeld(held).catch((error) => console.error("Failed to send grouped notifications:", error));
+  }
+}
+
+const GROUPED_TITLES: Partial<Record<NotificationKind, (count: number) => string>> = {
+  assigned: (count) => `You were assigned to ${count} issues`,
+  status: (count) => `${count} issues changed status`,
+};
+const KEYS_NAMED = 5;
+
+async function sendHeld(held: HeldNotification[]) {
+  const keyOf = (n: HeldNotification) => decodeURIComponent(n.link.slice(n.link.lastIndexOf("/") + 1));
+  const groups = new Map<string, HeldNotification[]>();
+  for (const n of held) {
+    const group = `${n.userId} ${n.kind} ${projectKeyOfIssue(keyOf(n))} ${n.groupTitle?.(0) ?? ""}`;
+    groups.set(group, [...(groups.get(group) ?? []), n]);
+  }
+  for (const group of groups.values()) {
+    const { kind, userId, groupTitle } = group[0];
+    const keys = [...new Set(group.map(keyOf))];
+    const title = groupTitle ?? GROUPED_TITLES[kind];
+    if (keys.length === 1 || !title) {
+      await createNotifications(kind, group.map(({ title, message, link }) => ({ userId, title, message, link })));
+      continue;
+    }
+    const others = keys.length - KEYS_NAMED;
+    await createNotifications(kind, [
+      {
+        userId,
+        title: title(keys.length),
+        message: keys.slice(0, KEYS_NAMED).join(", ") + (others > 0 ? ` and ${others} more` : ""),
+        link: `/projects/${encodeURIComponent(projectKeyOfIssue(keys[0]))}/issues?tql=${encodeURIComponent(`key in (${keys.join(", ")})`)}`,
+      },
+    ]);
+  }
+  await pruneNotifications([...new Set(held.map((n) => n.userId))]);
 }
 
 /** Of these users, the ones who can currently see the project. */
@@ -81,9 +137,12 @@ export async function notifyUsers(
     new Set(recipients.filter((id): id is string => !!id && !skip.has(id)))
   );
   const userIds = await withProjectAccess(projectId, candidates);
-  if (userIds.length > 0) {
-    const { kind, ...text } = content;
-    await createNotifications(kind, userIds.map((userId) => ({ userId, ...text })));
+  const held = holding.getStore();
+  if (held) {
+    held.push(...userIds.map((userId) => ({ userId, ...content })));
+  } else if (userIds.length > 0) {
+    const { kind, title, message, link } = content;
+    await createNotifications(kind, userIds.map((userId) => ({ userId, title, message, link })));
     await pruneNotifications(userIds);
   }
   return userIds;

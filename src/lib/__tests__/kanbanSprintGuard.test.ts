@@ -19,8 +19,6 @@ vi.mock("@/lib/actions/issues", () => ({
   getPaginatedIssues: vi.fn().mockResolvedValue({ issues: [], totalCount: 0, page: 1, pageSize: 50, totalPages: 1 }),
   updateIssue: vi.fn(),
   deleteIssue: vi.fn(),
-  bulkUpdateIssues: vi.fn(),
-  bulkDeleteIssues: vi.fn(),
   createIssue: vi.fn(),
 }));
 
@@ -33,7 +31,6 @@ vi.mock("@/lib/actions/sprints", () => ({
 }));
 
 vi.mock("@/lib/actions/labels", () => ({
-  bulkAddLabel: vi.fn(),
 }));
 
 vi.mock("@/lib/actions/comments", () => ({

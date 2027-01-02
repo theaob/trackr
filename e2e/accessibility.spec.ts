@@ -674,6 +674,111 @@ test.describe.serial("accessibility", () => {
     await expect(banner).toBeHidden();
   });
 
+  test("many issues: imported, changed at once, copied and moved, then their project deleted", async () => {
+    // About thirty axe runs, in both themes.
+    test.setTimeout(90_000);
+    await page.goto("/projects/APOLLO/issues");
+    await page.getByRole("button", { name: "Import CSV" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Import issues" })).toBeVisible();
+    await expectNoSeriousViolations(page, "Import, before a file");
+    await page.getByLabel("CSV file").setInputFiles({
+      name: "old.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Key,Summary,Issue Type,Assignee,Parent\nX-2,Pack the parachute,Task,Nobody Known,X-1\nX-1,Landing,Story,Ada Lovelace,\nX-3,Fold it,Bug,,\n,,Task,,\n"),
+    });
+    await expect(page.getByText("1 row will be skipped")).toBeVisible();
+    await expect(page.getByText(/“Nobody Known” isn't in this project/)).toBeVisible();
+    await page.getByLabel("Label for everything imported").fill("old");
+    await expectNoSeriousViolations(page, "Import, preview");
+    await page.getByRole("button", { name: "Import 3 issues" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Imported 3 issues" })).toBeFocused();
+    await expectNoSeriousViolations(page, "Import, done");
+    await page.getByRole("link", { name: "See the imported issues" }).click();
+
+    // Shift-click takes the rows between; the change can be undone.
+    await page.getByRole("button", { name: "Table" }).click();
+    const boxes = page.getByRole("checkbox", { name: /^Select APOLLO-/ });
+    await expect(boxes).toHaveCount(3);
+    await boxes.nth(0).click();
+    await boxes.nth(2).click({ modifiers: ["Shift"] });
+    const toolbar = page.getByRole("toolbar", { name: "Selected issues" });
+    await expect(toolbar.getByText("3 selected")).toBeVisible();
+    await expectNoSeriousViolations(page, "Issues, selected");
+    await toolbar.getByRole("button", { name: "Edit fields…" }).click();
+    const edit = page.getByRole("dialog", { name: "Edit 3 issues" });
+    await edit.getByRole("checkbox", { name: "Priority" }).check();
+    await edit.getByRole("combobox", { name: "Priority" }).click();
+    await page.getByRole("option", { name: "Highest" }).click();
+    await edit.getByRole("checkbox", { name: "Due date" }).check();
+    await edit.getByLabel("Due date", { exact: true }).last().fill("2031-05-01");
+    await expectNoSeriousViolations(page, "Edit several issues dialog", "[role=dialog]");
+    await edit.getByRole("button", { name: "Change 2 fields on 3 issues" }).click();
+    await expect(page.getByText("Changed 3 issues")).toBeVisible();
+    await expect(page.getByRole("row").getByText("Highest")).toHaveCount(3);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText("Put back 3 issues")).toBeVisible();
+    await expect(page.getByRole("row").getByText("Highest")).toHaveCount(0);
+
+    // A second project to move them to.
+    await page.goto("/projects");
+    await page.getByRole("button", { name: /Create project|New project/ }).first().click();
+    const create = page.getByRole("dialog");
+    await create.getByLabel("Name").fill("Orion");
+    await create.getByRole("button", { name: "Create project" }).click();
+    await page.waitForURL(/\/projects\/ORI/);
+    const key = new URL(page.url()).pathname.split("/")[2];
+
+    await page.goto("/projects/APOLLO/issues?tql=" + encodeURIComponent('summary ~ "Landing"'));
+    await page.getByRole("button", { name: "Table" }).click();
+    await page.getByRole("checkbox", { name: /^Select APOLLO-/ }).click();
+    await toolbar.getByRole("button", { name: "More" }).click();
+    await expectNoSeriousViolations(page, "Selected issues, more menu");
+    await page.getByRole("menuitem", { name: "Move to project…" }).click();
+    const move = page.getByRole("dialog", { name: /^Move 1 issue/ });
+    await move.getByRole("combobox", { name: "Project" }).click();
+    await page.getByRole("option", { name: /Orion/ }).click();
+    await expect(move.getByRole("checkbox", { name: /beneath it/ })).toBeChecked();
+    await expectNoSeriousViolations(page, "Move issues dialog", "[role=dialog]");
+    await move.getByRole("button", { name: "Move 2 issues" }).click();
+    await expect(page.getByText("Moved 2 issues")).toBeVisible();
+
+    await page.goto(`/projects/${key}/issues/${key}-1`);
+    await page.getByRole("button", { name: "More actions" }).first().click();
+    await page.getByRole("menuitem", { name: "Copy issue…" }).click();
+    const copy = page.getByRole("dialog", { name: "Copy 1 issue" });
+    await copy.getByLabel("Title").fill("Landing again");
+    await expect(copy.getByRole("checkbox", { name: /beneath it/ })).not.toBeChecked();
+    await expectNoSeriousViolations(page, "Copy issue dialog", "[role=dialog]");
+    await copy.getByRole("button", { name: "Copy 1 issue" }).click();
+    await page.getByRole("button", { name: "Open", exact: true }).click();
+    await page.waitForURL(new RegExp(`${key}-3$`));
+    await expect(page.getByText("Landing again").first()).toBeVisible();
+
+    // Moved out, its old address leads to it, even once the project it left is gone.
+    await page.getByRole("button", { name: "More actions" }).first().click();
+    await page.getByRole("menuitem", { name: "Move to another project…" }).click();
+    const back = page.getByRole("dialog", { name: /^Move 1 issue/ });
+    await back.getByRole("combobox", { name: "Project" }).click();
+    await page.getByRole("option", { name: /Apollo/ }).click();
+    await back.getByRole("button", { name: "Move 1 issue" }).click();
+    await page.waitForURL(/\/projects\/APOLLO\/issues\/APOLLO-\d+$/);
+    const moved = page.url();
+
+    await page.goto(`/projects/${key}/settings`);
+    await page.getByRole("button", { name: "Delete…" }).click();
+    const remove = page.getByRole("dialog", { name: "Delete Orion?" });
+    await expect(remove.getByRole("button", { name: "Delete project" })).toBeDisabled();
+    await remove.getByLabel(`Type ${key} to confirm`).fill(key);
+    await expectNoSeriousViolations(page, "Delete project dialog", "[role=dialog]");
+    await remove.getByRole("button", { name: "Delete project" }).click();
+    await expect(page.getByText("Orion deleted")).toBeVisible();
+    await page.goto("/projects");
+    await expect(page.getByRole("link", { name: /Orion/ })).toHaveCount(0);
+    await page.goto(`/projects/${key}/issues/${key}-3`);
+    await expect(page).toHaveURL(moved);
+    expect((await page.goto(`/projects/${key}/issues/${key}-1`))?.status()).toBe(404);
+  });
+
   test("Claude: a token from the dialog, then the MCP endpoint", async () => {
     await page.goto("/home");
     await page.getByRole("button", { name: /Ada Lovelace/ }).click();

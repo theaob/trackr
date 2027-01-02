@@ -7,6 +7,7 @@ import { addComment, updateComment } from "@/lib/actions/comments";
 import { addIssueComponent, removeIssueComponent } from "@/lib/actions/components";
 import { setIssueCustomFieldValue } from "@/lib/actions/customFields";
 import { createIssueLink, deleteIssueLink } from "@/lib/actions/issueLinks";
+import { copyIssues, moveIssues } from "@/lib/actions/issueTransfer";
 import { createIssue, updateIssue } from "@/lib/actions/issues";
 import { addIssueLabel, removeIssueLabel } from "@/lib/actions/labels";
 import { getWatchState, toggleWatch } from "@/lib/actions/watchers";
@@ -16,6 +17,7 @@ import { formatDuration, parseDuration } from "@/lib/duration";
 import { IssueLinkType, describeIssueLink } from "@/lib/issueLinks";
 import { issueHref } from "@/lib/issueUrls";
 import { isValidLabelName } from "@/lib/labels";
+import { groupNotifications } from "@/lib/notify";
 import { getBacklogStatusNames, getInitialStatusName } from "@/lib/workflow";
 import {
   CustomFieldInput,
@@ -121,6 +123,9 @@ async function oneByOne<R>(issues: string[], work: (key: string) => Promise<R>) 
   return { done: keys.length - failed, failed, results };
 }
 
+/** The same, telling each person once about everything it changed for them. */
+const allAtOnce: typeof oneByOne = (issues, work) => groupNotifications(() => oneByOne(issues, work));
+
 const seconds = (value: string | null | undefined) => (value ? parseDuration(value) : (value as null | undefined));
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -199,7 +204,7 @@ export function registerIssueWrites(server: McpServer, user: SessionUser) {
     },
     guarded(async ({ issues, assignee }: { issues: string[]; assignee: string | null }) => {
       const peopleByProject = new Map<string, Person[]>();
-      const { done, failed, results } = await oneByOne(issues, async (key) => {
+      const { done, failed, results } = await allAtOnce(issues, async (key) => {
         const issue = await findIssue(user, key);
         await requireProjectPermission(issue.projectId, "EDIT_ISSUE");
         let person: Person | null = null;
@@ -343,7 +348,7 @@ export function registerIssueWrites(server: McpServer, user: SessionUser) {
     },
     guarded(async ({ issues, ...changes }: { issues: string[] } & IssueChanges) => {
       requireSomeChange(changes);
-      const { done, failed, results } = await oneByOne(issues, (key) => changeIssue(user, key, changes));
+      const { done, failed, results } = await allAtOnce(issues, (key) => changeIssue(user, key, changes));
       return reply({ updated: done, failed, results }, done === 0);
     })
   );
@@ -382,6 +387,64 @@ export function registerIssueWrites(server: McpServer, user: SessionUser) {
       const { comment } = unwrap(await updateComment(id, text));
       return reply({ issue: own.issue.key, comment: { id: comment.id, text: comment.content } });
     })
+  );
+
+  const transferInput = {
+    issues: z.array(issueKey).min(1).max(MAX_BATCH).describe("Issue keys"),
+    status: z.string().min(1).optional().describe("A status of that project for all of them"),
+    include_children: z.boolean().optional().describe("Take the issues beneath them along too"),
+    custom_fields: z
+      .record(z.string(), customFieldValue)
+      .optional()
+      .describe("That project's fields, by name, for issues that have nothing for them. Needed when one is required."),
+  };
+  interface TransferInput {
+    issues: string[];
+    to_project: string;
+    status?: string;
+    include_children?: boolean;
+    custom_fields?: Record<string, CustomFieldInput>;
+  }
+  const transfer = async (kind: "copy" | "move", { issues, to_project, status, include_children, custom_fields }: TransferInput, extra: { withAttachments?: boolean } = {}) => {
+    const project = await findProject(user, to_project);
+    const ids: string[] = [];
+    for (const key of issues) ids.push((await findIssue(user, key)).id);
+    const options = {
+      withChildren: include_children ?? false,
+      status: status && (await statusNamed(project.id, status)),
+      values: await customFieldValuesByName(project.id, custom_fields ?? {}),
+      ...extra,
+    };
+    const res = unwrap(await (kind === "copy" ? copyIssues : moveIssues)(ids, project.id, options));
+    return reply(
+      {
+        [kind === "copy" ? "copied" : "moved"]: res.done.map((d) => ({ from: d.from, key: d.key })),
+        failed: res.failed.map(({ key, error }) => ({ key, error })),
+      },
+      res.done.length === 0
+    );
+  };
+
+  server.registerTool(
+    "copy_issues",
+    {
+      title: "Copy issues",
+      description: `Copy up to ${MAX_BATCH} issues into the same project or another. A copy has the original's text, fields, labels and files, not its comments, history, links or logged time. What the project has no field, component or member for is left out.`,
+      inputSchema: { ...transferInput, to_project: projectKey, attachments: z.boolean().optional().describe("Copy files too. Default true.") },
+      annotations: CHANGES,
+    },
+    guarded(async ({ attachments, ...input }: TransferInput & { attachments?: boolean }) => transfer("copy", input, { withAttachments: attachments ?? true }))
+  );
+
+  server.registerTool(
+    "move_issues",
+    {
+      title: "Move issues to another project",
+      description: `Move up to ${MAX_BATCH} issues to another project. Each gets a new key, and the old one still leads to it. Comments, files and history go along; its sprint, and any component, version, field or assignee that project doesn't have, are left behind, so check with the person first. Needs the right to delete the issue where it is.`,
+      inputSchema: { ...transferInput, to_project: projectKey },
+      annotations: { ...CHANGES, destructiveHint: true },
+    },
+    guarded(async (input: TransferInput) => transfer("move", input))
   );
 
   server.registerTool(

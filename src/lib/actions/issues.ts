@@ -24,7 +24,7 @@ import {
 import { closedVersionError } from "@/lib/versionRules";
 import { getCurrentUser } from "@/lib/auth/session";
 import { notifyMentions } from "@/lib/mentions";
-import { createIssueWithKey } from "@/lib/issueKeys";
+import { createIssueWithKey, issueIdForKey } from "@/lib/issueKeys";
 import { attachStatusColors } from "@/lib/statusColorLookup";
 import { planColumnOrder } from "@/lib/boardOrder";
 import {
@@ -37,6 +37,7 @@ import {
 } from "@/lib/workflow";
 import { prepareTql } from "@/lib/tql/prepare";
 import { logFieldChanges } from "@/lib/fieldHistory";
+import { MAX_BULK_SELECTION } from "@/lib/bulkIssues";
 import { issueFieldError } from "@/lib/issueRules";
 import { isBlankFieldValue, missingRequiredField, numberValueOf } from "@/lib/customFieldValues";
 
@@ -248,10 +249,9 @@ export async function getBoardIssues(projectId: string, activeSprintId?: string 
 
 export async function getIssueByKeyOrId(keyOrId: string) {
   try {
-    const issue = await prisma.issue.findFirst({
-      where: {
-        OR: [{ id: keyOrId }, { key: keyOrId }, { key: keyOrId.toUpperCase() }],
-      },
+    const id = await issueIdForKey(keyOrId);
+    const issue = await prisma.issue.findUnique({
+      where: { id: id ?? keyOrId },
       include: {
         project: true,
         assignee: USER_SELECT,
@@ -396,102 +396,127 @@ export interface PaginatedIssuesParams {
   sortOrder?: "asc" | "desc";
 }
 
+/** The issues a list asks for, among those the caller can see. Null when that's none. */
+async function issueQuery(params: PaginatedIssuesParams): Promise<{ where: any; orderBy: any } | { error: string } | null> {
+  const user = await getCurrentUser();
+  const accessibleIds: string[] = [];
+
+  if (params.projectId && params.projectId !== "ALL") {
+    await requireProjectAccess(params.projectId);
+    accessibleIds.push(params.projectId);
+  } else {
+    const ids = await listedProjectIds(user?.id ?? null, params.tql);
+    if (ids.length === 0) return null;
+    accessibleIds.push(...ids);
+  }
+
+  let where: any = {};
+  let orderBy: any = {};
+
+  if (params.tql && params.tql.trim()) {
+    const compiled = await prepareTql(params.tql, {
+      projectIds: accessibleIds,
+      userId: user?.id,
+      emailMatchProjectIds: Array.from(await teamProjectIds(user?.id)),
+    });
+    if (!compiled.ok) return { error: compiled.error };
+    where = compiled.where;
+    if (compiled.orderBy.length > 0) {
+      orderBy = compiled.orderBy;
+    } else {
+      orderBy = { createdAt: "desc" };
+    }
+  } else {
+    where.projectId = params.projectId && params.projectId !== "ALL" ? params.projectId : { in: accessibleIds };
+
+    if (params.type && params.type !== "ALL") {
+      where.type = params.type;
+    }
+
+    if (params.status && params.status !== "ALL") {
+      where.status = params.status;
+    }
+
+    if (params.priority && params.priority !== "ALL") {
+      where.priority = params.priority;
+    }
+
+    if (params.assigneeId && params.assigneeId !== "ALL") {
+      if (params.assigneeId === "UNASSIGNED") {
+        where.assigneeId = null;
+      } else {
+        where.assigneeId = params.assigneeId;
+      }
+    }
+
+    if (params.reporterId && params.reporterId !== "ALL") {
+      where.reporterId = params.reporterId;
+    }
+
+    if (params.sprintId && params.sprintId !== "ALL") {
+      if (params.sprintId === "BACKLOG") {
+        where.sprintId = null;
+      } else {
+        where.sprintId = params.sprintId;
+      }
+    }
+
+    if (params.versionId && params.versionId !== "ALL") {
+      if (params.versionId === "UNASSIGNED") {
+        where.versionId = null;
+      } else {
+        where.versionId = params.versionId;
+      }
+    }
+
+    if (params.label && params.label !== "ALL") {
+      where.labels = { some: { label: { name: params.label } } };
+    }
+
+    if (params.search && params.search.trim()) {
+      const q = params.search.trim();
+      where.OR = [
+        { key: { contains: q } },
+        { title: { contains: q } },
+      ];
+    }
+
+    const sortField = params.sortField || "createdAt";
+    const sortOrder = params.sortOrder || "desc";
+    const allowedSortFields = ["key", "title", "status", "priority", "storyPoints", "dueDate", "createdAt", "updatedAt"];
+    if (allowedSortFields.includes(sortField)) {
+      orderBy[sortField] = sortOrder;
+    } else {
+      orderBy.createdAt = "desc";
+    }
+  }
+  return { where, orderBy };
+}
+
+/** Every issue a list's search matches, for acting on all of them rather than one page. At most `MAX_BULK_SELECTION`. */
+export async function getMatchingIssueIds(params: PaginatedIssuesParams) {
+  try {
+    const query = await issueQuery(params);
+    if (!query) return { success: true as const, issues: [], totalCount: 0 };
+    if ("error" in query) return { success: false as const, error: query.error };
+    const [issues, totalCount] = await prisma.$transaction([
+      prisma.issue.findMany({ where: query.where, select: { id: true, key: true }, orderBy: { createdAt: "desc" }, take: MAX_BULK_SELECTION }),
+      prisma.issue.count({ where: query.where }),
+    ]);
+    return { success: true as const, issues, totalCount };
+  } catch (error) {
+    return toActionError(error, "The issues couldn't be loaded. Try again.");
+  }
+}
+
 export async function getPaginatedIssues(params: PaginatedIssuesParams) {
   const empty = { issues: [], totalCount: 0, page: 1, pageSize: 50, totalPages: 0 };
 
   try {
-    const user = await getCurrentUser();
-    const accessibleIds: string[] = [];
-
-    if (params.projectId && params.projectId !== "ALL") {
-      await requireProjectAccess(params.projectId);
-      accessibleIds.push(params.projectId);
-    } else {
-      const ids = await listedProjectIds(user?.id ?? null, params.tql);
-      if (ids.length === 0) return empty;
-      accessibleIds.push(...ids);
-    }
-
-    let where: any = {};
-    let orderBy: any = {};
-
-    if (params.tql && params.tql.trim()) {
-      const compiled = await prepareTql(params.tql, {
-        projectIds: accessibleIds,
-        userId: user?.id,
-        emailMatchProjectIds: Array.from(await teamProjectIds(user?.id)),
-      });
-      if (!compiled.ok) return { ...empty, error: compiled.error };
-      where = compiled.where;
-      if (compiled.orderBy.length > 0) {
-        orderBy = compiled.orderBy;
-      } else {
-        orderBy = { createdAt: "desc" };
-      }
-    } else {
-      where.projectId = params.projectId && params.projectId !== "ALL" ? params.projectId : { in: accessibleIds };
-
-      if (params.type && params.type !== "ALL") {
-        where.type = params.type;
-      }
-
-      if (params.status && params.status !== "ALL") {
-        where.status = params.status;
-      }
-
-      if (params.priority && params.priority !== "ALL") {
-        where.priority = params.priority;
-      }
-
-      if (params.assigneeId && params.assigneeId !== "ALL") {
-        if (params.assigneeId === "UNASSIGNED") {
-          where.assigneeId = null;
-        } else {
-          where.assigneeId = params.assigneeId;
-        }
-      }
-
-      if (params.reporterId && params.reporterId !== "ALL") {
-        where.reporterId = params.reporterId;
-      }
-
-      if (params.sprintId && params.sprintId !== "ALL") {
-        if (params.sprintId === "BACKLOG") {
-          where.sprintId = null;
-        } else {
-          where.sprintId = params.sprintId;
-        }
-      }
-
-      if (params.versionId && params.versionId !== "ALL") {
-        if (params.versionId === "UNASSIGNED") {
-          where.versionId = null;
-        } else {
-          where.versionId = params.versionId;
-        }
-      }
-
-      if (params.label && params.label !== "ALL") {
-        where.labels = { some: { label: { name: params.label } } };
-      }
-
-      if (params.search && params.search.trim()) {
-        const q = params.search.trim();
-        where.OR = [
-          { key: { contains: q } },
-          { title: { contains: q } },
-        ];
-      }
-
-      const sortField = params.sortField || "createdAt";
-      const sortOrder = params.sortOrder || "desc";
-      const allowedSortFields = ["key", "title", "status", "priority", "storyPoints", "dueDate", "createdAt", "updatedAt"];
-      if (allowedSortFields.includes(sortField)) {
-        orderBy[sortField] = sortOrder;
-      } else {
-        orderBy.createdAt = "desc";
-      }
-    }
+    const query = await issueQuery(params);
+    if (!query) return empty;
+    if ("error" in query) return { ...empty, error: query.error };
+    const { where, orderBy } = query;
 
     const page = Math.max(1, params.page || 1);
     const pageSize = Math.min(100, Math.max(10, params.pageSize || 50));
@@ -585,6 +610,8 @@ export async function createIssue(data: {
   order?: number;
   /** By custom field id. Every required field of the project must be here. */
   customFieldValues?: Record<string, string>;
+  /** Copied or imported: its text isn't news, so the people it mentions aren't told. */
+  fromElsewhere?: boolean;
 }) {
   try {
     const { user } = await requireProjectPermission(data.projectId, "CREATE_ISSUE");
@@ -760,12 +787,14 @@ export async function createIssue(data: {
       [reporterId]
     );
 
-    await notifyMentions({
-      issue: { id: newIssue.id, key: newIssue.key, projectId: data.projectId, projectKey: project.key },
-      text: data.description,
-      actor: { id: reporterId, name: user.name },
-      where: "description",
-    });
+    if (!data.fromElsewhere) {
+      await notifyMentions({
+        issue: { id: newIssue.id, key: newIssue.key, projectId: data.projectId, projectKey: project.key },
+        text: data.description,
+        actor: { id: reporterId, name: user.name },
+        where: "description",
+      });
+    }
 
     revalidateProjectRoutes(project.key, data.projectId);
 
@@ -1509,71 +1538,3 @@ export async function deleteIssue(id: string) {
     return toActionError(error, "Failed to delete issue");
   }
 }
-
-const MAX_BULK_BATCH = 200;
-
-export interface BulkActionResult {
-  success: true;
-  succeeded: number;
-  /** Per-issue failures (e.g. a disallowed status transition, or no permission on that issue's project). */
-  failed: { id: string; error: string }[];
-}
-
-/**
- * Applies the same field changes to many issues at once, reusing updateIssue's
- * per-issue permission and workflow-transition checks rather than a bulk
- * write -- a selection can span multiple projects (or, for status, several
- * different workflows), so each issue is validated on its own terms.
- */
-export async function bulkUpdateIssues(
-  issueIds: string[],
-  changes: {
-    status?: IssueStatus;
-    assigneeId?: string | null;
-    priority?: PriorityLevel;
-    versionId?: string | null;
-  }
-): Promise<BulkActionResult | { success: false; error: string }> {
-  const ids = Array.from(new Set(issueIds));
-  if (ids.length === 0) return { success: true, succeeded: 0, failed: [] };
-  if (ids.length > MAX_BULK_BATCH) {
-    return { success: false, error: `Select at most ${MAX_BULK_BATCH} issues at a time.` };
-  }
-
-  const failed: { id: string; error: string }[] = [];
-  let succeeded = 0;
-
-  for (const id of ids) {
-    const res = await updateIssue(id, changes);
-    if (res.success) {
-      succeeded++;
-    } else {
-      failed.push({ id, error: res.error || "Failed to update" });
-    }
-  }
-
-  return { success: true, succeeded, failed };
-}
-
-export async function bulkDeleteIssues(issueIds: string[]): Promise<BulkActionResult | { success: false; error: string }> {
-  const ids = Array.from(new Set(issueIds));
-  if (ids.length === 0) return { success: true, succeeded: 0, failed: [] };
-  if (ids.length > MAX_BULK_BATCH) {
-    return { success: false, error: `Select at most ${MAX_BULK_BATCH} issues at a time.` };
-  }
-
-  const failed: { id: string; error: string }[] = [];
-  let succeeded = 0;
-
-  for (const id of ids) {
-    const res = await deleteIssue(id);
-    if (res.success) {
-      succeeded++;
-    } else {
-      failed.push({ id, error: res.error || "Failed to delete" });
-    }
-  }
-
-  return { success: true, succeeded, failed };
-}
-

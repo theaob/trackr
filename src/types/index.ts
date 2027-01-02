@@ -372,6 +372,7 @@ export type WebhookEvent =
   | "issue:created"
   | "issue:updated"
   | "issue:deleted"
+  | "issue:moved"
   | "issue:transitioned"
   | "issue:assigned"
   | "issue:priority_changed"

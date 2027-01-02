@@ -13,14 +13,14 @@ const UNCHECKED: Record<string, string> = {
   "auth.ts:logout": "ends only the caller's session",
   "auth.ts:getSsoPublicConfig": "public: the sign-in page asks",
   "invitations.ts:acceptInvitation": "public: the invitation link is the permission",
+  "issues.ts:getMatchingIssueIds": "issueQuery checks",
+  "issues.ts:getPaginatedIssues": "issueQuery checks",
   "passwordReset.ts:canResetPasswordByEmail": "public: the sign-in page asks",
   "passwordReset.ts:requestPasswordReset": "public: says the same whoever it is for",
   "passwordReset.ts:resetPassword": "public: the reset link is the permission",
   "home.ts:getMyOpenIssueCount": "the caller's own issues",
   "home.ts:getHomeData": "the caller's own issues",
-  "issues.ts:bulkUpdateIssues": "calls updateIssue for each issue",
-  "issues.ts:bulkDeleteIssues": "calls deleteIssue for each issue",
-  "labels.ts:bulkAddLabel": "calls addIssueLabel for each issue",
+  "bulkIssues.ts:bulkDeleteIssues": "calls deleteIssue for each issue",
   "search.ts:searchSpotlightPeople": "checks for a signed-in user",
   "setup.ts:isSetupNeeded": "public: first run",
   "setup.ts:completeSetup": "public: only works before the first user exists",
@@ -53,6 +53,14 @@ describe("server actions", () => {
         .map((body) => `${path.basename(file)}:${body.match(/^\w+/)![0]}`)
     );
     expect(unchecked.sort()).toEqual(Object.keys(UNCHECKED).sort());
+  });
+
+  it("are behind pages that turn away whoever can't see the project, as its layout leaves that to them", () => {
+    const pages = (fs.readdirSync(path.join(SRC, "app/projects/[projectKey]"), { recursive: true }) as string[]).filter((f) => f.endsWith("page.tsx"));
+    expect(pages.length).toBeGreaterThan(7);
+    for (const page of pages) {
+      expect(fs.readFileSync(path.join(SRC, "app/projects/[projectKey]", page), "utf8"), page).toMatch(/if \(!project\) (return denyPageAccess\(|notFound\(\))/);
+    }
   });
 
   it("don't include sending webhooks", async () => {

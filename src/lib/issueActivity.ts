@@ -97,6 +97,14 @@ export function describeActivity(
   switch (log.action) {
     case "CREATED":
       return { verb: "created the issue" };
+    case "IMPORTED":
+      return { verb: "imported it from", to: log.newValue };
+    case "COPIED_FROM":
+      return { verb: "copied it from", to: log.newValue };
+    case "MOVED_PROJECT":
+      return { verb: "moved it to another project", from: log.oldValue, to: log.newValue };
+    case "LEFT_BEHIND":
+      return { verb: "left out what that project doesn't have:", to: log.newValue };
     case "STATUS_CHANGED":
       return {
         verb: "changed the status",

@@ -19,6 +19,19 @@ export function compareIssueKeys(a: string, b: string): number {
   return Number(numA) - Number(numB);
 }
 
+/** The issue a key belongs to: the one that has it now, or else the one that had it before it moved project. */
+export async function issueIdForKey(rawKey: string): Promise<string | null> {
+  const key = rawKey.trim().toUpperCase();
+  const issue = await prisma.issue.findUnique({ where: { key }, select: { id: true } });
+  if (issue) return issue.id;
+  return (await prisma.issueFormerKey.findUnique({ where: { key }, select: { issueId: true } }))?.issueId ?? null;
+}
+
+/** An issue key's number, so the project it leaves never hands it out again. */
+export function issueNumber(key: string): number {
+  return Number(key.slice(key.lastIndexOf("-") + 1)) || 0;
+}
+
 /**
  * Per-project queue of in-flight key allocations.
  *
@@ -54,7 +67,7 @@ function serializePerProject<T>(projectId: string, task: () => Promise<T>): Prom
 export function createIssueWithKey<T>(
   projectId: string,
   projectKey: string,
-  build: (key: string) => Prisma.PrismaPromise<T>
+  build: (key: string) => Promise<T>
 ): Promise<T> {
   return serializePerProject(projectId, () => allocateAndCreate(projectId, projectKey, build));
 }
@@ -62,7 +75,7 @@ export function createIssueWithKey<T>(
 async function allocateAndCreate<T>(
   projectId: string,
   projectKey: string,
-  build: (key: string) => Prisma.PrismaPromise<T>
+  build: (key: string) => Promise<T>
 ): Promise<T> {
   let attempt = 0;
   let nextNumber =

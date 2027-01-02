@@ -2,6 +2,7 @@ import prisma from "@/lib/db";
 import type { SessionUser } from "@/lib/auth/publicUser";
 import { accessibleProjectIds } from "@/lib/auth/guards";
 import { getProjectMembers } from "@/lib/actions/access";
+import { issueIdForKey } from "@/lib/issueKeys";
 import { personMatches } from "@/lib/spotlight";
 
 /**
@@ -42,10 +43,10 @@ export async function findProject(user: SessionUser, key: string): Promise<Proje
   return project;
 }
 
-/** An issue the user can read, by key. */
+/** An issue the user can read, by key, or by one it had before it moved project. */
 export async function findIssue(user: SessionUser, key: string) {
   const issue = await prisma.issue.findFirst({
-    where: { key: key.trim().toUpperCase(), projectId: { in: await accessibleProjectIds(user.id) } },
+    where: { id: (await issueIdForKey(key)) ?? "", projectId: { in: await accessibleProjectIds(user.id) } },
     select: {
       id: true,
       key: true,

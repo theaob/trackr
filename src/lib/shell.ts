@@ -30,6 +30,7 @@ export function shellLocation(pathname: string | null | undefined): ShellLocatio
   const project = path.match(/^\/projects\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?/);
   if (project) {
     const projectKey = decodeURIComponent(project[1]).toUpperCase();
+    if (project[2] === "issues" && project[3] === "import") return { section: "project", projectKey, pageId: "issues", title: "Import" };
     if (project[2] === "issues" && project[3]) {
       const issueKey = decodeURIComponent(project[3]).toUpperCase();
       return { section: "project", projectKey, pageId: "issues", issueKey, title: issueKey };

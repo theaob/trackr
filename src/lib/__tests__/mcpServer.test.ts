@@ -237,7 +237,7 @@ describe("MCP assigning", () => {
     expect(await assigneeOf("APOLLO-1")).toBe(ids.sam);
 
     const notices = await prisma.notification.findMany({ where: { userId: ids.sam } });
-    expect(notices.map((n) => n.title).sort()).toEqual(["You were assigned to APOLLO-1", "You were assigned to APOLLO-2"]);
+    expect(notices.map((n) => [n.title, n.message])).toEqual([["You were assigned to 2 issues", "APOLLO-1, APOLLO-2"]]);
     const log = await prisma.activityLog.findFirstOrThrow({ where: { issue: { key: "APOLLO-2" } } });
     expect(log).toMatchObject({ userId: ids.ada, action: "ASSIGNMENT_CHANGED", newValue: ids.sam });
   });
@@ -289,6 +289,8 @@ describe("MCP assigning", () => {
       ["update_version", { project: "APOLLO", version: "9.0", name: "9.1" }],
       ["release_version", { project: "APOLLO", version: "9.0" }],
       ["update_issues", { issues: ["APOLLO-2"], priority: "HIGH" }],
+      ["copy_issues", { issues: ["APOLLO-2"], to_project: "APOLLO" }],
+      ["move_issues", { issues: ["APOLLO-2"], to_project: "APOLLO" }],
       ["attach_image", { issue: "APOLLO-2" }],
       ["link_issues", { issue: "APOLLO-1", type: "blocks", other: "APOLLO-2" }],
       ["log_work", { issue: "APOLLO-2", time: "1h" }],
@@ -707,7 +709,7 @@ describe("MCP issue details", () => {
 
   it("reads and clears only the user's own inbox", async () => {
     const [ada, sam] = [await connect(await tokenFor("ada", true)), await connect(await tokenFor("sam", true))];
-    await call(ada, "assign_issues", { issues: ["APOLLO-1", "APOLLO-2"], assignee: "Sam Stone" });
+    for (const issue of ["APOLLO-1", "APOLLO-2"]) await call(ada, "assign_issues", { issues: [issue], assignee: "Sam Stone" });
     expect((await call(ada, "get_inbox")).data).toMatchObject({ unread: 0, notifications: [] });
     const { data } = await call(sam, "get_inbox");
     expect(data).toMatchObject({ unread: 2, next: null });
@@ -716,6 +718,24 @@ describe("MCP issue details", () => {
     expect((await call(sam, "mark_inbox_read", { notifications: [data.notifications[0].id] })).data.unread).toBe(1);
     expect((await call(sam, "mark_inbox_read", { all: true })).data.unread).toBe(0);
     expect((await call(sam, "get_inbox", { include_read: true })).data.notifications).toHaveLength(2);
+  });
+});
+
+describe("MCP copying and moving", () => {
+  it("copies an issue here, moves one to another project, and finds it by its old key", async () => {
+    const client = await connect(await tokenFor("ada", true));
+    const project = await prisma.project.create({ data: { name: "Orion", key: "ORION", leadId: ids.ada } });
+    await prisma.projectMember.create({ data: { projectId: project.id, userId: ids.ada, role: "ADMIN" } });
+    await prisma.customField.create({ data: { projectId: project.id, name: "Team", type: "TEXT", required: true } });
+
+    const copied = (await call(client, "copy_issues", { issues: ["APOLLO-2"], to_project: "APOLLO" })).data;
+    expect(copied).toMatchObject({ copied: [{ from: "APOLLO-2" }], failed: [] });
+    const key = copied.copied[0].key;
+    const refused = await call(client, "move_issues", { issues: [key], to_project: "orion" });
+    expect(refused).toMatchObject({ isError: true, data: { moved: [], failed: [{ key, error: expect.stringContaining("Team") }] } });
+    const moved = await call(client, "move_issues", { issues: [key], to_project: "ORION", custom_fields: { team: "Core" } });
+    expect(moved.data).toMatchObject({ moved: [{ from: key, key: "ORION-1" }] });
+    expect((await call(client, "get_issue", { issue: key })).data.key).toBe("ORION-1");
   });
 });
 

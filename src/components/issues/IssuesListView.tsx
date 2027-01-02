@@ -1,8 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { activeUsers } from "@/lib/people";
-import { takesIssues } from "@/lib/versionRules";
+import { useRouter } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
 import {
   ChevronLeft,
@@ -16,15 +15,17 @@ import {
   Rows4,
   Settings2,
   Table as TableIcon,
-  Trash2,
+  Upload,
 } from "lucide-react";
-import type { Issue, IssueStatus, Label, PriorityLevel, Project, Sprint, User, Version, WorkflowStatus } from "@/types";
+import type { Issue, Label, Project, Sprint, User, Version, WorkflowStatus } from "@/types";
 import { useCurrentUser } from "@/context/UserContext";
 import { useSearch } from "@/context/SearchContext";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
-import { bulkDeleteIssues, bulkUpdateIssues, getPaginatedIssues } from "@/lib/actions/issues";
-import { bulkAddLabel } from "@/lib/actions/labels";
+import { getMatchingIssueIds, getPaginatedIssues } from "@/lib/actions/issues";
+import BulkActions from "@/components/bulk/BulkActions";
+import { MAX_BULK_SELECTION } from "@/lib/bulkIssues";
+import { EMPTY_SELECTION, extendSelection, pruneSelection, toggleSelection, type SelectionState } from "@/lib/selection";
 import { createSavedView, deleteSavedView, updateSavedView } from "@/lib/actions/savedViews";
 import IssueView from "@/components/issue/IssueView";
 import IssuePanel from "@/components/issue/IssuePanel";
@@ -33,9 +34,7 @@ import TQLQueryBar from "@/components/issues/tql/TQLQueryBar";
 import { IssueTypeIcon, PriorityIcon } from "@/components/common/IssueIcons";
 import UserAvatar from "@/components/common/UserAvatar";
 import { Button, IconButton } from "@/components/ui/Button";
-import { Dialog, DialogContent } from "@/components/ui/Dialog";
-import { Field, Input } from "@/components/ui/Field";
-import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/Menu";
+import { Menu, MenuCheckboxItem, MenuContent, MenuLabel, MenuTrigger } from "@/components/ui/Menu";
 import { StatusLozenge } from "@/components/ui/StatusLozenge";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/components/ui/cn";
@@ -98,7 +97,6 @@ export function resolveNextSelectedIssueId(prevId: string | null, issues: { id: 
   return issues.some((i) => i.id === prevId) ? prevId : null;
 }
 
-const PRIORITIES: PriorityLevel[] = ["HIGHEST", "HIGH", "MEDIUM", "LOW", "LOWEST"];
 /** Sorting a column for the first time: newest first for dates, A to Z otherwise. */
 const FIRST_DIRECTION: Record<SortField, "ASC" | "DESC"> = {
   key: "ASC",
@@ -133,6 +131,7 @@ export default function IssuesListView({
   initialSavedViews = [],
   initialFetchedTql,
 }: IssuesListViewProps) {
+  const router = useRouter();
   const { currentUser } = useCurrentUser();
   const permissions = useProjectPermissions(project);
   const { searchQuery: globalSearchQuery } = useSearch();
@@ -140,7 +139,6 @@ export default function IssuesListView({
 
   // ---- The query: views, chips and TQL all come down to this -----------------
   const [savedViews, setSavedViews] = useState<ViewDefinition[]>(initialSavedViews);
-  const openVersions = useMemo(() => versions.filter(takesIssues), [versions]);
   const allViews = useMemo(() => [...BUILT_IN_VIEWS, ...savedViews], [savedViews]);
 
   const initial = useMemo(() => {
@@ -181,11 +179,12 @@ export default function IssuesListView({
   // Density is the account menu's setting; the toolbar button changes it too.
   const { density, setDensity: changeDensity } = useAppearance();
 
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkBusy, setBulkBusy] = useState(false);
-  const [labelDialog, setLabelDialog] = useState(false);
-  const [labelName, setLabelName] = useState("");
-  const [deleteDialog, setDeleteDialog] = useState(false);
+  // Kept from page to page, and dropped when the search changes.
+  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
+  const selectedIds = selection.ids;
+  const [selectingAll, setSelectingAll] = useState(false);
+  /** Keys of issues seen so far, to name ones selected on other pages. */
+  const keys = useRef(new Map<string, string>());
 
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(
     initialSelectedIssueKey
@@ -234,7 +233,6 @@ export default function IssuesListView({
         setIssues(res.issues as unknown as Issue[]);
         setTotalCount(res.totalCount);
         setTotalPages(res.totalPages);
-        setSelectedIds(new Set());
         setKeptIssue(null);
         setSelectedIssueId((prev) => resolveNextSelectedIssueId(prev, res.issues));
       } catch (err) {
@@ -275,11 +273,16 @@ export default function IssuesListView({
       setIssues(res.issues as unknown as Issue[]);
       setTotalCount(res.totalCount);
       setTotalPages(res.totalPages);
-      const listed = new Set(res.issues.map((i) => i.id));
-      setSelectedIds((prev) => new Set([...prev].filter((id) => listed.has(id))));
+      // With everything on one page, what's gone from it is gone from the search.
+      if (res.totalPages <= 1) setSelection((prev) => pruneSelection(prev, res.issues.map((i) => i.id)));
       setKeptIssue(shownIssue.current);
     };
   });
+
+  useEffect(() => {
+    for (const i of issues) keys.current.set(i.id, i.key);
+  }, [issues]);
+  useEffect(() => setSelection(EMPTY_SELECTION), [tql, query.filters.projectKey]);
 
   // The address follows the page, so a view or query can be shared or bookmarked.
   useEffect(() => {
@@ -425,30 +428,29 @@ export default function IssuesListView({
   const toggleColumn = (id: ColumnId) => setColumns((prev) => normalizeColumns(prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]));
 
   // ---- Bulk actions (table) ----------------------------------------------------------------
-  const canSelect = permissions.canEditIssue || permissions.canDeleteIssue;
-  const runBulk = live.holding(async (
-    what: string,
-    action: () => Promise<{ success: true; succeeded: number; failed: { id: string; error: string }[] } | { success: false; error: string }>
-  ) => {
-    setBulkBusy(true);
-    const res = await action();
-    setBulkBusy(false);
+  const canSelect = !!currentUser;
+  const pageSelected = issues.length > 0 && issues.every((i) => selectedIds.has(i.id));
+  const selectIds = (ids: string[]) => setSelection({ ids: new Set(ids), anchor: null });
+
+  const togglePage = () => {
+    const onPage = issues.map((i) => i.id);
+    const ids = new Set(selectedIds);
+    onPage.forEach((id) => (pageSelected ? ids.delete(id) : ids.add(id)));
+    setSelection({ ids, anchor: null });
+  };
+
+  const selectAllMatching = async () => {
+    setSelectingAll(true);
+    const res = await getMatchingIssueIds({ projectId: projectIdFor(query.filters.projectKey), tql });
+    setSelectingAll(false);
     if (!res.success) {
-      toast({ title: `Couldn't ${what}`, description: res.error, tone: "danger" });
+      toast({ title: "Couldn't select them all", description: res.error, tone: "danger" });
       return;
     }
-    if (res.failed.length) {
-      toast({
-        title: `${res.succeeded} of ${res.succeeded + res.failed.length} issues changed`,
-        description: res.failed[0].error,
-        tone: "danger",
-      });
-    } else {
-      toast({ title: `Changed ${res.succeeded} ${res.succeeded === 1 ? "issue" : "issues"}`, tone: "success", duration: 2500 });
-    }
-    await fetchIssues();
-  });
-  const ids = () => [...selectedIds];
+    for (const i of res.issues) keys.current.set(i.id, i.key);
+    selectIds(res.issues.map((i) => i.id));
+    if (res.totalCount > res.issues.length) toast({ title: `Selected the newest ${res.issues.length.toLocaleString()} of ${res.totalCount.toLocaleString()}` });
+  };
 
   const exportCSV = () => {
     const blob = new Blob([issuesToCSV(issues, columns)], { type: "text/csv;charset=utf-8" });
@@ -551,6 +553,9 @@ export default function IssuesListView({
                 />
               </>
             )}
+            {permissions.canCreateIssue && (
+              <IconButton label="Import CSV" icon={<Upload />} size="sm" onClick={() => router.push(`/projects/${project.key}/issues/import`)} />
+            )}
             <IconButton label="Export CSV" icon={<Download />} size="sm" onClick={exportCSV} />
           </div>
         </div>
@@ -579,87 +584,26 @@ export default function IssuesListView({
         )}
       </div>
 
-      {viewMode === "table" && canSelect && selectedIds.size > 0 && (
-        <div role="toolbar" aria-label="Selected issues" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-subtle bg-accent-soft px-3 py-2 sm:px-6">
-          <span className="px-1 text-[13px] font-medium text-ink">{selectedIds.size} selected</span>
-          {permissions.canEditIssue && (
-            <>
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button size="sm" disabled={bulkBusy}>
-                    Status…
-                  </Button>
-                </MenuTrigger>
-                <MenuContent className="max-h-80 overflow-y-auto">
-                  {filterOptions.statuses.map((s) => (
-                    <MenuItem key={s.name} onSelect={() => runBulk("change the status", () => bulkUpdateIssues(ids(), { status: s.name as IssueStatus }))}>
-                      {prettifyStatusName(s.name)}
-                    </MenuItem>
-                  ))}
-                </MenuContent>
-              </Menu>
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button size="sm" disabled={bulkBusy}>
-                    Assignee…
-                  </Button>
-                </MenuTrigger>
-                <MenuContent className="max-h-80 overflow-y-auto">
-                  <MenuItem onSelect={() => runBulk("unassign", () => bulkUpdateIssues(ids(), { assigneeId: null }))}>Unassigned</MenuItem>
-                  {activeUsers(users).map((u) => (
-                    <MenuItem key={u.id} icon={<UserAvatar user={u} size="xs" />} onSelect={() => runBulk("assign", () => bulkUpdateIssues(ids(), { assigneeId: u.id }))}>
-                      {u.name}
-                    </MenuItem>
-                  ))}
-                </MenuContent>
-              </Menu>
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button size="sm" disabled={bulkBusy}>
-                    Priority…
-                  </Button>
-                </MenuTrigger>
-                <MenuContent>
-                  {PRIORITIES.map((p) => (
-                    <MenuItem key={p} icon={<PriorityIcon priority={p} className="h-4 w-4" />} onSelect={() => runBulk("change the priority", () => bulkUpdateIssues(ids(), { priority: p }))}>
-                      {p.charAt(0) + p.slice(1).toLowerCase()}
-                    </MenuItem>
-                  ))}
-                </MenuContent>
-              </Menu>
-              {openVersions.length > 0 && (
-                <Menu>
-                  <MenuTrigger asChild>
-                    <Button size="sm" disabled={bulkBusy}>
-                      Fix version…
-                    </Button>
-                  </MenuTrigger>
-                  <MenuContent className="max-h-80 overflow-y-auto">
-                    <MenuItem onSelect={() => runBulk("clear the version", () => bulkUpdateIssues(ids(), { versionId: null }))}>No version</MenuItem>
-                    {openVersions.map((v) => (
-                      <MenuItem key={v.id} onSelect={() => runBulk("set the version", () => bulkUpdateIssues(ids(), { versionId: v.id }))}>
-                        {v.name}
-                      </MenuItem>
-                    ))}
-                  </MenuContent>
-                </Menu>
-              )}
-              <Button size="sm" disabled={bulkBusy} onClick={() => setLabelDialog(true)}>
-                Add label…
-              </Button>
-            </>
-          )}
-          {permissions.canDeleteIssue && (
-            <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setDeleteDialog(true)} className="text-danger hover:text-danger">
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Delete…
+      {viewMode === "table" && canSelect && (
+        <BulkActions
+          project={project}
+          permissions={permissions}
+          selectedIds={[...selectedIds]}
+          onSelect={selectIds}
+          onChanged={fetchIssues}
+          holding={live.holding}
+          keyOf={(id) => keys.current.get(id)}
+          statuses={filterOptions.statuses}
+          users={users}
+          versions={versions}
+          className="shrink-0 border-b border-subtle bg-accent-soft px-3 py-2 sm:px-6"
+        >
+          {pageSelected && totalPages > 1 && selectedIds.size < Math.min(totalCount, MAX_BULK_SELECTION) && (
+            <Button size="sm" variant="ghost" loading={selectingAll} onClick={selectAllMatching}>
+              Select {totalCount > MAX_BULK_SELECTION ? `the newest ${MAX_BULK_SELECTION.toLocaleString()}` : `all ${totalCount.toLocaleString()}`}
             </Button>
           )}
-          <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
-            Clear
-          </Button>
-          {bulkBusy && <Loader2 className="h-4 w-4 animate-spin text-accent" aria-label="Working" />}
-        </div>
+        </BulkActions>
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -756,15 +700,10 @@ export default function IssuesListView({
               density={density}
               selectable={canSelect}
               selectedIds={selectedIds}
-              onToggle={(id) =>
-                setSelectedIds((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(id)) next.delete(id);
-                  else next.add(id);
-                  return next;
-                })
+              onToggle={(id, mode) =>
+                setSelection((prev) => (mode === "range" ? extendSelection(prev, id, issues.map((i) => i.id)) : toggleSelection(prev, id)))
               }
-              onToggleAll={() => setSelectedIds((prev) => (issues.every((i) => prev.has(i.id)) ? new Set() : new Set(issues.map((i) => i.id))))}
+              onToggleAll={togglePage}
               onOpen={setPanelIssue}
               statusColor={statusColor}
               doneStatusNames={doneStatusNames}
@@ -836,67 +775,6 @@ export default function IssuesListView({
         }}
         onIssueDeleted={handleDeleted}
       />
-
-      <Dialog open={labelDialog} onOpenChange={setLabelDialog}>
-        <DialogContent
-          size="sm"
-          title={`Add a label to ${selectedIds.size} ${selectedIds.size === 1 ? "issue" : "issues"}`}
-          footer={
-            <>
-              <Button onClick={() => setLabelDialog(false)}>Cancel</Button>
-              <Button type="submit" form="bulk-label-form" variant="primary" disabled={!labelName.trim()}>
-                Add label
-              </Button>
-            </>
-          }
-        >
-          <form
-            id="bulk-label-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const name = labelName.trim();
-              if (!name) return;
-              setLabelDialog(false);
-              setLabelName("");
-              runBulk("add the label", () => bulkAddLabel(ids(), name));
-            }}
-          >
-            <Field label="Label">
-              <Input autoFocus value={labelName} onChange={(e) => setLabelName(e.target.value)} list="bulk-label-options" />
-            </Field>
-            <datalist id="bulk-label-options">
-              {labels.map((l) => (
-                <option key={l.id} value={l.name} />
-              ))}
-            </datalist>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={deleteDialog} onOpenChange={setDeleteDialog}>
-        <DialogContent
-          size="sm"
-          title={`Delete ${selectedIds.size} ${selectedIds.size === 1 ? "issue" : "issues"}?`}
-          description="Their comments, history and attachments are deleted too. This can't be undone."
-          footer={
-            <>
-              <Button onClick={() => setDeleteDialog(false)}>Cancel</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  setDeleteDialog(false);
-                  runBulk("delete the issues", () => bulkDeleteIssues(ids()));
-                }}
-              >
-                Delete
-              </Button>
-            </>
-          }
-        >
-          {null}
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
-

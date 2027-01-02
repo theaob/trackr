@@ -150,9 +150,19 @@
     "Mobile App") with an optional lead, managed in Project Settings. Unlike
     labels, an issue can only pick from the project's existing set -- not
     create a new one on the fly.
-  - Bulk actions from the Issues list: select several issues and change their
-    status, assignee, priority or fix version, add a label, or delete them
-    all at once.
+  - **Change many issues at once** from the Issues table or the backlog. Select
+    rows with their checkboxes, Shift-click for a range, or take every issue
+    the search matches (up to 2,000). Set the status, assignee or priority
+    straight from the toolbar, or **Edit fields** for the rest: type, sprint, fix
+    version, parent epic, points, dates, labels, components and custom fields.
+    Also watch, copy, move or delete them. Anything that couldn't be changed is
+    listed with the reason and stays selected, **Undo** puts the rest back, and
+    someone given many issues at once gets one notification.
+  - **Copy an issue**, in the same project or to another, with its attachments
+    and the issues beneath it if you like.
+  - **Move an issue to another project** with its comments, files, history and
+    logged time. It gets a new key, and links to the old one still open it. You see
+    first what the other project has no place for.
 - ➕ **Create an issue** with `c` or **Create**:
   - A title, then the properties most issues need as chips: type, assignee,
     priority and sprint (the active one by default). **Assign to me** is next
@@ -205,8 +215,9 @@
   - **Table**: choose the columns, sort by clicking a header, and switch to a
     compact density. Priority sorts by rank, Highest to Lowest, not
     alphabetically; the High priority view is sorted that way too. **Export CSV** downloads the columns on screen.
-  - Select rows for bulk actions in the toolbar: status, assignee, priority,
-    fix version, add a label, or delete.
+  - **Import CSV**: choose a file (up to 2,000 rows), match its columns to
+    fields, and see what it makes and what it can't keep before anything is
+    created. Parents can be in the same file or already in the project.
   - **Custom fields in TQL** by name, in square brackets: `cf[Customer] = "Acme"`,
     `cf[Budget] >= 1000`, `cf[Review date] < now()`, `cf[Team] in (Web, Ops)`,
     `cf[Customer] is EMPTY`. They work in searches, saved views and webhook
@@ -242,7 +253,8 @@
 - 🗄️ **Archive finished projects** (Project Settings > Details): an archived
   project is read-only and leaves the sidebar, Home and search. Find it under
   **Archived** on the Projects page, by exact issue key, or with a TQL query
-  that names it (`project = APOLLO`). Its administrators can restore it.
+  that names it (`project = APOLLO`). Its administrators can restore it, or
+  **delete** a project with everything in it by typing its key.
 - 💾 **Backups** of the database and every uploaded file, made from System
   Settings or automatically every day. See [Backups](#-backups).
 - ✉️ **Email**, if you have a mail server: invitations, password resets and the
@@ -608,6 +620,7 @@ These need a read and write token:
 | `create_issue` | Create an issue, with its labels, components, estimate and custom fields. Required fields must be given. |
 | `update_issue` | Change any of its fields. |
 | `update_issues` | Make the same change to up to 50 issues, such as moving them into a sprint. |
+| `copy_issues`, `move_issues` | Copy up to 50 issues, or move them to another project. |
 | `add_comment`, `edit_comment` | Comment on an issue, or edit a comment of yours. |
 | `attach_image` | Attach a PNG, JPEG, GIF or WebP image to an issue: from a web address, or from a file through an upload link that works once within 10 minutes. |
 | `link_issues`, `unlink_issues` | Link two issues (blocks, relates to, duplicates), or remove the link. |
@@ -621,14 +634,27 @@ These need a read and write token:
 
 Claude acts as the token's owner: it
 has the same permissions, follows the project's workflow, and sends the same
-notifications and webhooks. It can't delete issues, comments, sprints or versions, or
-manage people and settings. Revoke the token to cut
+notifications and webhooks. It can't delete issues, comments, sprints, versions or
+projects, or manage people and settings. Revoke the token to cut
 it off.
 
 To attach a file, Claude sends it with `curl` to the upload link, so it needs to
 be able to run commands and reach Tamam's address, as Claude Code can. The link
 uses the address Claude connected to. Images from a web address are downloaded
 by the Tamam server, which refuses addresses on a private network.
+
+## ⬆️ Upgrading to 0.51.0
+
+The database is updated on startup; there's nothing to run. Two things to know:
+
+- **Changing many issues at once sends one notification per person**, such as
+  "You were assigned to 12 issues", which opens the list of them. This is also true
+  of changes Claude makes to several issues in one go.
+- **Webhooks have a new event, Issue moved**, sent to both projects. Webhooks you
+  already have don't get it until you tick it.
+
+Project administrators can now delete their projects. Only a
+[backup](#-backups) brings one back.
 
 ## ⬆️ Upgrading to 0.50.0
 
@@ -713,7 +739,8 @@ and its menu), every project and system settings section, including the
 unsaved-changes bar, the status colour swatches and the dialogs they open
 (including adding a member, after a second person signs up), making and
 downloading a backup, deactivating an account, inviting someone and resetting a
-password with links, the email settings with a stand-in mail server, archiving a project, the create-issue,
+password with links, the email settings with a stand-in mail server, archiving a project, changing many issues at once,
+copying and moving an issue, importing a CSV file, deleting a project, the create-issue,
 password, access-token, keyboard-shortcut and permissions dialogs, and a public
 project seen by someone who isn't signed in. Every page must have exactly one
 `h1`, dialogs opened with reduced motion must not animate, and every check runs

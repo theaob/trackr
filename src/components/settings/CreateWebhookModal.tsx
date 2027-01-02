@@ -53,6 +53,11 @@ const AVAILABLE_EVENTS: {
         description: "Triggered when an issue is permanently deleted",
       },
       {
+        event: "issue:moved",
+        label: "Issue moved",
+        description: "Triggered when an issue leaves for, or arrives from, another project",
+      },
+      {
         event: "issue:linked",
         label: "Issue linked",
         description: "Triggered when a relationship link (blocks, relates to) is added",
@@ -187,6 +192,7 @@ const ISSUE_EVENTS: WebhookEvent[] = [
   "issue:assigned",
   "issue:priority_changed",
   "issue:deleted",
+  "issue:moved",
   "issue:linked",
   "issue:unlinked",
 ];

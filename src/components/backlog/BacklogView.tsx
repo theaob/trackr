@@ -1,19 +1,16 @@
 "use client";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
-import { activeUsers } from "@/lib/people";
 import { useRouter } from "next/navigation";
-import { Project, Issue, User, Sprint, IssueType, PriorityLevel, WorkflowStatus, Version } from "@/types";
-import { PriorityIcon } from "@/components/common/IssueIcons";
-import UserAvatar from "@/components/common/UserAvatar";
-
+import { Project, Issue, User, Sprint, IssueType, WorkflowStatus, Version } from "@/types";
 import IssuePanel from "@/components/issue/IssuePanel";
 import { useProjectPermissions } from "@/hooks/useProjectPermissions";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import NotShownNotice from "@/components/common/NotShownNotice";
 import { OPEN_CREATE_ISSUE_EVENT, type IssueDraft } from "@/components/issues/QuickCreateIssue";
 import { createSprint, startSprint, completeSprint, reorderBacklogIssue, renameSprint, deleteSprint, getProjectSprints } from "@/lib/actions/sprints";
-import { createIssue, getIssueByKeyOrId, getBacklogIssues, getProjectEpics, bulkUpdateIssues } from "@/lib/actions/issues";
+import { createIssue, getIssueByKeyOrId, getBacklogIssues, getProjectEpics } from "@/lib/actions/issues";
+import BulkActions from "@/components/bulk/BulkActions";
 import BacklogRow from "./BacklogRow";
 import BacklogSection from "./BacklogSection";
 import InlineCreateRow from "./InlineCreateRow";
@@ -89,7 +86,7 @@ export default function BacklogView({
   const [notShown, setNotShown] = useState(initialTotal - initialIssues.length);
 
   // Issues, sprints and epics changed by anyone else.
-  const live = useLiveRefresh(project.id, async () => {
+  const load = async () => {
     const [fresh, freshSprints, freshEpics] = await Promise.all([
       getBacklogIssues(project.id),
       getProjectSprints(project.id),
@@ -102,7 +99,8 @@ export default function BacklogView({
       setSprints(freshSprints as unknown as Sprint[]);
       setEpics(freshEpics as unknown as Issue[]);
     };
-  });
+  };
+  const live = useLiveRefresh(project.id, load);
   const releaseDrag = useRef<(() => void) | null>(null);
 
   const handleOpenEpic = (epicIdOrKey: string) => {
@@ -865,7 +863,7 @@ export default function BacklogView({
 
   const selectRow = (id: string, mode: "toggle" | "range", sectionOrder: string[]) =>
     setSelection((prev) => (mode === "range" ? extendSelection(prev, id, sectionOrder) : toggleSelection(prev, id)));
-  const selectedIds = [...selection.ids];
+  const selectedIds = [...selection.ids].filter((id) => !id.startsWith("temp-"));
   const clearSelection = () => setSelection(EMPTY_SELECTION);
 
   /**
@@ -910,29 +908,9 @@ export default function BacklogView({
     }
   });
 
-  const updateSelected = live.holding(async (changes: { assigneeId?: string | null; priority?: PriorityLevel }, what: string) => {
-    const ids = selectedIds.filter((id) => !id.startsWith("temp-"));
-    if (!ids.length) return;
-    const previous = issues;
-    const assignee = changes.assigneeId !== undefined ? users.find((u) => u.id === changes.assigneeId) ?? null : undefined;
-    setIssues((prev) =>
-      prev.map((i) => (ids.includes(i.id) ? { ...i, ...changes, ...(assignee !== undefined ? { assignee } : {}) } : i))
-    );
-    setBulkBusy(true);
-    const res = await bulkUpdateIssues(ids, changes);
-    setBulkBusy(false);
-    if (!res.success || res.failed.length) {
-      setIssues(previous);
-      toast({ title: `Couldn't change the ${what} of every issue`, description: !res.success ? res.error : res.failed[0]?.error, tone: "danger" });
-      router.refresh();
-      return;
-    }
-    toast({ title: `Changed the ${what} of ${ids.length} ${ids.length === 1 ? "issue" : "issues"}`, tone: "success" });
-  });
-
   const statusColor = (name: string) => statuses.find((st) => st.name === name)?.color;
   const dragBlockedReason = permissions.canMoveIssue ? reorderPaused : null;
-  const selectable = permissions.canMoveIssue || permissions.canEditIssue;
+  const selectable = !!currentUser;
 
   const renderRows = (inTeamOrder: Issue[]) => {
     const list = sortBacklog(inTeamOrder, sort);
@@ -1152,67 +1130,36 @@ export default function BacklogView({
         </div>
       </DragDropContext>
 
-      {selection.ids.size > 0 && (
-        <div
-          role="toolbar"
-          aria-label="Selected issues"
-          className="sticky bottom-3 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-card border border-subtle bg-surface px-3 py-2 shadow-overlay"
-        >
-          <span className="px-1 text-[13px] font-medium text-ink">{selection.ids.size} selected</span>
-          {permissions.canMoveIssue && (
-            <Menu>
-              <MenuTrigger asChild>
-                <Button size="sm" disabled={bulkBusy}>
-                  Move to…
-                </Button>
-              </MenuTrigger>
-              <MenuContent>
-                {moveTargets.map((t) => (
-                  <MenuItem key={t.id ?? "backlog"} onSelect={() => moveSelectedTo(t.id)}>
-                    {t.name}
-                  </MenuItem>
-                ))}
-              </MenuContent>
-            </Menu>
-          )}
-          {permissions.canEditIssue && (
-            <Menu>
-              <MenuTrigger asChild>
-                <Button size="sm" disabled={bulkBusy}>
-                  Assignee…
-                </Button>
-              </MenuTrigger>
-              <MenuContent className="max-h-80 overflow-y-auto">
-                <MenuItem onSelect={() => updateSelected({ assigneeId: null }, "assignee")}>Unassigned</MenuItem>
-                {activeUsers(users).map((u) => (
-                  <MenuItem key={u.id} icon={<UserAvatar user={u} size="xs" />} onSelect={() => updateSelected({ assigneeId: u.id }, "assignee")}>
-                    {u.name}
-                  </MenuItem>
-                ))}
-              </MenuContent>
-            </Menu>
-          )}
-          {permissions.canEditIssue && (
-            <Menu>
-              <MenuTrigger asChild>
-                <Button size="sm" disabled={bulkBusy}>
-                  Priority…
-                </Button>
-              </MenuTrigger>
-              <MenuContent>
-                {(["HIGHEST", "HIGH", "MEDIUM", "LOW", "LOWEST"] as PriorityLevel[]).map((p) => (
-                  <MenuItem key={p} icon={<PriorityIcon priority={p} className="h-4 w-4" />} onSelect={() => updateSelected({ priority: p }, "priority")}>
-                    {p.charAt(0) + p.slice(1).toLowerCase()}
-                  </MenuItem>
-                ))}
-              </MenuContent>
-            </Menu>
-          )}
-          <Button size="sm" variant="ghost" onClick={clearSelection}>
-            Clear
-          </Button>
-        </div>
-      )}
+      <BulkActions
+        project={project}
+        permissions={permissions}
+        selectedIds={selectedIds}
+        onSelect={(ids) => setSelection({ ids: new Set(ids), anchor: null })}
+        onChanged={async () => (await load())?.()}
+        holding={live.holding}
+        keyOf={(id) => issues.find((i) => i.id === id)?.key}
+        statuses={statuses}
+        users={users}
+        versions={versions}
+        className="sticky bottom-3 z-20 mx-auto w-fit max-w-full rounded-card border border-subtle bg-surface px-3 py-2 shadow-overlay"
+      >
+        {permissions.canMoveIssue && (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button size="sm" disabled={bulkBusy}>
+                Move to…
+              </Button>
+            </MenuTrigger>
+            <MenuContent>
+              {moveTargets.map((t) => (
+                <MenuItem key={t.id ?? "backlog"} onSelect={() => moveSelectedTo(t.id)}>
+                  {t.name}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu>
+        )}
+      </BulkActions>
 
       {/* Delete Sprint Confirmation */}
       {(() => {

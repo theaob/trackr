@@ -388,6 +388,7 @@ model Issue {
   worklogs    Worklog[]
   unfinishedInSprints SprintUnfinishedIssue[]
   dueReminders             DueReminder[]
+  formerKeys               IssueFormerKey[]
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -401,6 +402,17 @@ model Issue {
   @@index([priority])
   @@index([dueDate])
   @@index([type])
+}
+
+// A key an issue had before it moved to another project. Links to it lead to
+// the issue for as long as the issue exists.
+model IssueFormerKey {
+  key       String   @id
+  issueId   String
+  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([issueId])
 }
 
 // A directional relationship between two issues, e.g. "source BLOCKS target".

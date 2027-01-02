@@ -2,6 +2,8 @@
 
 import prisma from "@/lib/db";
 import { publishChange } from "@/lib/live";
+import { deleteIssueAttachmentDir } from "@/lib/attachmentStorage";
+import { issueHref } from "@/lib/issueUrls";
 import { revalidatePath } from "next/cache";
 import { BoardType } from "@/types";
 import { PUBLIC_USER_SELECT } from "@/lib/auth/publicUser";
@@ -388,6 +390,40 @@ export async function setProjectArchived(id: string, archived: boolean) {
     return { success: true as const, archivedAt: project.archivedAt };
   } catch (error) {
     return toActionError(error, archived ? "Failed to archive project" : "Failed to restore project");
+  }
+}
+
+/**
+ * Delete a project with everything in it, for good. For its administrators,
+ * who type its key to show that they mean this one.
+ */
+export async function deleteProject(id: string, typedKey: string) {
+  try {
+    await requireProjectPermission(id, "PROJECT_ADMIN", { evenIfArchived: true });
+    const project = await prisma.project.findUnique({ where: { id }, select: { key: true, name: true } });
+    if (!project) throw new AuthError("Project not found.", 404);
+    if (typeof typedKey !== "string" || typedKey.trim().toUpperCase() !== project.key) {
+      return { success: false as const, error: `Type ${project.key} to delete this project.` };
+    }
+
+    const issues = await prisma.issue.findMany({ where: { projectId: id }, select: { id: true } });
+    await prisma.project.delete({ where: { id } });
+    // The rows go with the project; the files on disk don't.
+    for (const issue of issues) await deleteIssueAttachmentDir(issue.id);
+
+    // Notifications about it lead nowhere now, except those about issues that had moved on.
+    const moved = await prisma.issueFormerKey.findMany({ where: { key: { startsWith: `${project.key}-` } }, select: { key: true } });
+    await prisma.notification.deleteMany({
+      where: { link: { startsWith: `/projects/${project.key}/` }, NOT: { link: { in: moved.map((m) => issueHref(project.key, m.key)) } } },
+    });
+
+    publishChange(id);
+    try {
+      revalidatePath("/", "layout");
+    } catch {}
+    return { success: true as const, name: project.name };
+  } catch (error) {
+    return toActionError(error, "Failed to delete project");
   }
 }
 

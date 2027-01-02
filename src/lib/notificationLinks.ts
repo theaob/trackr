@@ -10,6 +10,8 @@ export function notificationTarget(notification: {
   message: string;
   link?: string | null;
 }): { href: string | null; issueKey: string | null } {
+  // One about several issues opens the list of them.
+  if (notification.link && /^\/projects\/[^/?]+\/issues\?tql=/.test(notification.link)) return { href: notification.link, issueKey: null };
   const match =
     notification.title.match(/\b([A-Z][A-Z0-9]*-\d+)\b/) || notification.message.match(/\b([A-Z][A-Z0-9]*-\d+)\b/);
   const issueKey = match ? match[1] : null;

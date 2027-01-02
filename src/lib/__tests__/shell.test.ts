@@ -17,6 +17,7 @@ describe("shellLocation", () => {
     expect(shellLocation("/projects/apollo/board")).toEqual({ section: "project", projectKey: "APOLLO", pageId: "board", title: "Board" });
     expect(shellLocation("/projects/APOLLO/settings?tab=workflow").title).toBe("Settings");
     expect(shellLocation("/projects/APOLLO/issues").title).toBe("Issues");
+    expect(shellLocation("/projects/APOLLO/issues/import")).toEqual({ section: "project", projectKey: "APOLLO", pageId: "issues", title: "Import" });
   });
 
   it("names an issue's own page by its key", () => {

@@ -17,7 +17,8 @@ vi.mock("next/headers", () => ({
 
 import prisma from "@/lib/db";
 import { runAsUser } from "@/lib/auth/actingUser";
-import { bulkUpdateIssues, createIssue, updateIssue } from "@/lib/actions/issues";
+import { bulkEditIssues } from "@/lib/actions/bulkIssues";
+import { createIssue, updateIssue } from "@/lib/actions/issues";
 import {
   addIssuesToVersion,
   archiveVersion,
@@ -194,7 +195,7 @@ describe.each(["released", "archived"])("a version that is %s", (state) => {
       expect(await updateVersion(v, { name: "1.0.0", issueIds: [inside, outside] })).toMatchObject(refused);
       expect(await updateIssue(outside, { versionId: v })).toMatchObject(refused);
       expect(await createIssue({ projectId: ids.project, title: "New", type: "TASK", versionId: v })).toMatchObject(refused);
-      expect(await bulkUpdateIssues([inside, outside], { versionId: v })).toMatchObject({
+      expect(await bulkEditIssues([inside, outside], { fields: { versionId: v } })).toMatchObject({
         succeeded: 1,
         failed: [{ id: outside }],
       });

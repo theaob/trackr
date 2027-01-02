@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/db";
+import { issueIdForKey } from "@/lib/issueKeys";
 import { getCurrentUser } from "@/lib/auth/session";
 import { accessibleProjectIds, checkProjectPermission, listedProjectIds, teamProjectIds } from "@/lib/auth/guards";
 import { allowedNextStatusNames } from "@/lib/workflowDisplay";
@@ -107,7 +108,7 @@ export async function searchSpotlightIssues(
         take: 40,
       }),
       exactKey
-        ? prisma.issue.findFirst({ where: { key: exactKey, projectId: { in: readableIds } }, select })
+        ? issueIdForKey(exactKey).then((id) => (id ? prisma.issue.findFirst({ where: { id, projectId: { in: readableIds } }, select }) : null))
         : Promise.resolve(null),
     ]);
 

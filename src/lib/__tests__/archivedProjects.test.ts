@@ -20,6 +20,7 @@ vi.mock("next/headers", () => ({
 
 import { GET as restIssues } from "@/app/api/v1/issues/route";
 import prisma from "@/lib/db";
+import { bulkEditIssues } from "@/lib/actions/bulkIssues";
 import { runAsUser } from "@/lib/auth/actingUser";
 import { addProjectMember, createCustomRole, removeProjectMember, updateProjectMemberRole } from "@/lib/actions/access";
 import { deleteAttachment, uploadAttachment } from "@/lib/actions/attachments";
@@ -29,7 +30,6 @@ import { createCustomField, setIssueCustomFieldValue } from "@/lib/actions/custo
 import { getHomeData, getMyOpenIssueCount } from "@/lib/actions/home";
 import { createIssueLink, searchLinkableIssues } from "@/lib/actions/issueLinks";
 import {
-  bulkUpdateIssues,
   createIssue,
   deleteIssue,
   getIssueByKeyOrId,
@@ -157,7 +157,7 @@ describe("an archived project", () => {
 
   it("doesn't change in bulk either", async () => {
     const before = await contents();
-    await as("ada", () => bulkUpdateIssues([issue()], { priority: "LOW" } as never));
+    await as("ada", () => bulkEditIssues([issue()], { fields: { priority: "LOW" } }));
     expect(await contents()).toEqual(before);
   });
 
